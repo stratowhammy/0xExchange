@@ -40,7 +40,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-cb1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-news1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
@@ -174,6 +174,20 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'GET' && pathname === '/api/sim/teacher/scenarios') {
       return sendJson(res, 200, exchange.scenarios);
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/news/impact') {
+      const expectedKey = process.env.NEWS_API_KEY || '0xnews-local-key';
+      const providedKey = req.headers['x-news-api-key'];
+      if (providedKey && providedKey !== expectedKey) {
+        return sendJson(res, 401, { error: 'Invalid X-News-Api-Key' });
+      }
+      const params = await parseRequestParams(req, urlObj);
+      if (!params.targetSymbol || !params.headline) {
+        return sendJson(res, 400, { error: 'targetSymbol and headline are required' });
+      }
+      const impact = exchange.applyExternalNewsImpact(params);
+      return sendJson(res, 200, impact);
     }
 
     if (method === 'POST' && pathname.startsWith('/api/sim/teacher/scenarios/')) {

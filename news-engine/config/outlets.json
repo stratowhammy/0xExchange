@@ -1,0 +1,34 @@
+{
+  "outlets": [
+    { "name": "Vanguard News", "stance": "Institutional & Policy-Focused" },
+    { "name": "Global Markets Daily", "stance": "Centrist / Pro-Corporate Financial Wire" },
+    { "name": "The Capitalist Chronicle", "stance": "Pro-Free Market / Growth-Focused" },
+    { "name": "Tech Disruption Insider", "stance": "Pro-Innovation & Hardware Deep-Dives" },
+    { "name": "The Zenith Observer", "stance": "Academic / Data-Driven Analysis" },
+    { "name": "Underground Exchange", "stance": "Crypto & Decentralized Network Desk" },
+    { "name": "Public Sentiment Network", "stance": "Everyday Investor & Classroom Digest" }
+  ],
+  "reporters": [
+    { "name": "Elena Rostova", "style": "Analytical economic journalism" },
+    { "name": "Marcus 'The Bull' Thorne", "style": "High-energy bullish market coverage" },
+    { "name": "Sarah Jenkins", "style": "Direct, factual reporting" },
+    { "name": "David Chen", "style": "Data-heavy supply chain analysis" },
+    { "name": "Chloe Vance", "style": "Fast-breaking headline alerts" },
+    { "name": "Rex Sterling", "style": "Wall Street desk insider" },
+    { "name": "Aisha Rahman", "style": "Focus on AI ethics and safety" },
+    { "name": "Viktor Drago", "style": "Cautious risk-focused commentary" },
+    { "name": "Samira Patel", "style": "Tech-optimist innovation coverage" },
+    { "name": "Julian Vance", "style": "Contrarian market perspectives" },
+    { "name": "Leo Vance", "style": "Sharp, witty market wrap-ups" },
+    { "name": "Mia Wong", "style": "Retail investor and portfolio focus" },
+    { "name": "Omar Al-Fayed", "style": "Global macro and energy perspective" },
+    { "name": "Priya Sharma", "style": "Clean energy and sustainability beat" },
+    { "name": "Jack 'The Bear' Lawson", "style": "Skeptical valuation warnings" },
+    { "name": "Zoe Castillo", "style": "Startup and open-model disruption beat" },
+    { "name": "Oliver Grant", "style": "Regulation and policy beat" },
+    { "name": "Lily Chen", "style": "Consumer and enterprise AI adoption" },
+    { "name": "Noah Miller", "style": "Earnings and fundamentals breakdown" },
+    { "name": "Ava Davis", "style": "Market psychology and sentiment" },
+    { "name": "Ethan Moore", "style": "Order-book and trading flow insights" }
+  ]
+}

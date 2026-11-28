@@ -1,4 +1,4 @@
-const UI_VERSION = '2026-11-28-cb1';
+const UI_VERSION = '2026-11-28-news1';
 
 const state = {
   activeView: 'trade',
@@ -1834,6 +1834,12 @@ setInterval(() => {
 }, 1000);
 
 async function init() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const requestedSymbol = urlParams.get('symbol') || urlParams.get('search');
+  if (requestedSymbol) {
+    state.activeSymbol = requestedSymbol.trim().toUpperCase();
+    state.mapFocusSymbol = state.activeSymbol;
+  }
   bindEvents();
   await loadAccounts();
   await Promise.all([

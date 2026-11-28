@@ -1,0 +1,72 @@
+[
+  {
+    "name": "President Valeria Vance",
+    "title": "President of the Global Federation",
+    "institution": "Global Federation Executive Council",
+    "category": "Government & Regulatory",
+    "persona": "Focused on economic stability, national compute infrastructure, and AI leadership."
+  },
+  {
+    "name": "Dr. Aris Thorne",
+    "title": "Chairman of the Central Reserve",
+    "institution": "0xExchange Central Reserve",
+    "category": "Government & Regulatory",
+    "persona": "Known for careful interest-rate policy and dry, academic speeches about Delta stability."
+  },
+  {
+    "name": "Minister Julian Kato",
+    "title": "Minister of Commerce",
+    "institution": "Ministry of International Trade",
+    "category": "Government & Regulatory",
+    "persona": "Pragmatic dealmaker focused on chip supply chains, tariffs, and energy export agreements."
+  },
+  {
+    "name": "Eleanor Sterling",
+    "title": "CEO",
+    "institution": "Sterling Vanguard Macro",
+    "category": "Finance & Investment",
+    "persona": "Head of the largest hedge fund; famous for bold short-selling and sharp market calls."
+  },
+  {
+    "name": "Marcus Chen",
+    "title": "Head of Analytics",
+    "institution": "Apex Capital",
+    "category": "Finance & Investment",
+    "persona": "Quantitative strategist who rarely speaks on record but moves markets with his research notes."
+  },
+  {
+    "name": "Silvia Rossi",
+    "title": "Independent Wealth Manager",
+    "institution": "Rossi Retail Advisory",
+    "category": "Finance & Investment",
+    "persona": "Voice of everyday student and retail investors, often pushing back against big funds."
+  },
+  {
+    "name": "Professor Elena Rostova",
+    "title": "Leading Economist",
+    "institution": "OxNet University",
+    "category": "Science & Academia",
+    "persona": "Provides clear economic context explaining how shocks ripple across AI supply chains."
+  },
+  {
+    "name": "Dr. Harrison Wells",
+    "title": "Chief Futurist",
+    "institution": "Institute for Advanced Studies",
+    "category": "Science & Academia",
+    "persona": "Delivers bold, influential commentary on breakthrough chips, nuclear energy, and frontier AI."
+  },
+  {
+    "name": "Sarah Jenkins",
+    "title": "Lead Anchor",
+    "institution": "Market Master News",
+    "category": "Media & Journalism",
+    "persona": "Known for pressing AI CEOs with tough questions about profits, power costs, and safety."
+  },
+  {
+    "name": "David O'Connor",
+    "title": "Investigative Journalist",
+    "institution": "The Daily Chronicle",
+    "category": "Media & Journalism",
+    "persona": "Breaks major investigative stories on factory incidents, data licensing disputes, and regulations."
+  }
+]

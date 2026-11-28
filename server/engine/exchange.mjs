@@ -1035,6 +1035,115 @@ export class ExchangeEngine {
     };
   }
 
+  /**
+   * Applies market impact from the standalone 0xNews Engine API (`POST /api/sim/news/impact`).
+   * Maps intensityWeight (1-5) + direction (UP/DOWN) into real order-book execution,
+   * optional SECTOR peer drift, COMPETITOR INVERSION, and supply-chain contagion ripples.
+   */
+  applyExternalNewsImpact({
+    storyId = null,
+    headline,
+    summary = '',
+    targetSymbol,
+    targetSector = null,
+    impactScope = 'COMPANY',
+    direction = 'UP',
+    intensityWeight = 3,
+    competitorInversion = false,
+    outlet = '0xNews Wire',
+    reporter = 'Staff Desk',
+    npcInvolved = null,
+    tags = [],
+    articleUrl = null,
+    timestamp = Date.now()
+  }) {
+    const cleanSymbol = this.normalizeTicker(targetSymbol);
+    if (!cleanSymbol) {
+      throw new Error(`Unknown targetSymbol: ${targetSymbol}`);
+    }
+
+    const asset = this.assets.get(cleanSymbol);
+    const intensityNum = clamp(Math.round(Number(intensityWeight) || 3), 1, 5);
+    const dirSign = String(direction).toUpperCase() === 'DOWN' ? -1 : 1;
+    const magnitudeMap = { 1: 0.9, 2: 1.6, 3: 2.5, 4: 3.5, 5: 4.5 };
+    const primaryPct = dirSign * magnitudeMap[intensityNum];
+
+    const primaryRes = this._applyRealBookShock(cleanSymbol, primaryPct, timestamp);
+    const sectorImpacts = [];
+    const competitorInversions = [];
+
+    const peers = this.catalog.assets.filter(
+      (a) => a.symbol !== cleanSymbol && a.sector === (targetSector || asset.sector)
+    );
+
+    if (String(impactScope).toUpperCase() === 'SECTOR' && !competitorInversion) {
+      for (const peer of peers) {
+        const peerPct = Number((primaryPct * 0.45).toFixed(2));
+        if (Math.abs(peerPct) >= 0.35) {
+          const res = this._applyRealBookShock(peer.symbol, peerPct, timestamp + 2);
+          sectorImpacts.push({ symbol: peer.symbol, ...res });
+        }
+      }
+    }
+
+    if (competitorInversion) {
+      for (const rival of peers) {
+        const invPct = Number((-primaryPct * 0.55).toFixed(2));
+        if (Math.abs(invPct) >= 0.35) {
+          const res = this._applyRealBookShock(rival.symbol, invPct, timestamp + 3);
+          competitorInversions.push({ symbol: rival.symbol, ...res });
+        }
+      }
+    }
+
+    let spillovers = [];
+    if (Math.abs(primaryRes.pctMove) >= 0.35) {
+      spillovers = this.propagateInterconnections(
+        cleanSymbol,
+        primaryRes.pctMove,
+        headline,
+        timestamp + 5
+      );
+    }
+
+    const newsEvent = this.store.insertEvent({
+      eventType: 'NEWS',
+      symbol: cleanSymbol,
+      headline: `[${outlet}] ${headline}`,
+      details: {
+        storyId,
+        targetSymbol: cleanSymbol,
+        targetSector: targetSector || asset.sector,
+        impactScope,
+        direction: dirSign > 0 ? 'UP' : 'DOWN',
+        intensityWeight: intensityNum,
+        competitorInversion: Boolean(competitorInversion),
+        outlet,
+        reporter,
+        npcInvolved,
+        summary,
+        tags,
+        articleUrl,
+        primaryImpact: { symbol: cleanSymbol, ...primaryRes },
+        sectorImpacts,
+        competitorInversions,
+        spilloverCount: spillovers.length
+      },
+      timestamp
+    });
+    this._emit('news', newsEvent);
+
+    return {
+      ok: true,
+      storyId,
+      eventId: newsEvent.id,
+      primaryImpact: { symbol: cleanSymbol, ...primaryRes },
+      sectorImpacts,
+      competitorInversions,
+      spillovers
+    };
+  }
+
   // ---- Query / View Helpers ----
 
   getTickerPrice(symbol = null) {
