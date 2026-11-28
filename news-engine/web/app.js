@@ -60,6 +60,10 @@ function formatArcLabel(type) {
   return String(type).toUpperCase() === 'HEADLINE' ? 'Cover Story' : 'Following';
 }
 
+function formatPublicHeadline(headline) {
+  return String(headline || '').replace(/^Day\s+\d+\s*[:—-]\s*/i, '');
+}
+
 function formatDurationShort(ms) {
   const sec = Math.max(1, Math.round(Number(ms || 0) / 1000));
   if (sec < 60) return `${sec}s`;
@@ -120,6 +124,7 @@ async function loadAll() {
   populateFilterControls();
   renderFrontPage();
   renderArcsView();
+  renderAdminArcsTracker();
   renderNewsroomLists();
   renderDeepSeekConfig();
   renderReleaseQueue();
@@ -147,7 +152,7 @@ function renderHeader() {
   $('link-exchange-home').href = state.status.exchangeUrl;
 
   if (state.stories.length > 0) {
-    $('wire-headline').textContent = `${state.stories[0].outlet} — ${state.stories[0].headline}`;
+    $('wire-headline').textContent = `${state.stories[0].outlet} — ${formatPublicHeadline(state.stories[0].headline)}`;
   }
 
   const sched = state.status.schedule;
@@ -219,12 +224,12 @@ function populateFilterControls() {
 }
 
 function getFilteredStories() {
-  const q = ($('filter-search').value || '').trim().toLowerCase();
-  const sym = $('filter-symbol').value;
-  const sec = $('filter-sector').value;
-  const dir = $('filter-direction').value;
-  const type = $('filter-type').value;
-  const outlet = $('filter-outlet').value;
+  const q = ($('filter-search')?.value || '').trim().toLowerCase();
+  const sym = $('filter-symbol')?.value || '';
+  const sec = $('filter-sector')?.value || '';
+  const dir = $('filter-direction')?.value || '';
+  const type = $('filter-type')?.value || '';
+  const outlet = $('filter-outlet')?.value || '';
 
   return state.stories.filter((s) => {
     if (sym && s.targetSymbol !== sym) return false;
@@ -248,51 +253,47 @@ function getFilteredStories() {
 }
 
 function renderStoryCard(s, isLead = false) {
-  const dirClass = s.direction === 'UP' ? 'badge-up' : 'badge-down';
   const arcBadge = s.arcType
-    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()} · DAY ${s.arcDay} OF ${s.arcDuration}</span>`
-    : '';
-  const invBadge = s.competitorInversion
-    ? '<span class="badge badge-inv">RIVAL SPILLOVER</span>'
+    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()}</span>`
     : '';
   const earnBadge = s.isEarningsReport
     ? '<span class="badge badge-arc">EARNINGS REPORT</span>'
     : '';
+  const publicHeadline = formatPublicHeadline(s.headline);
 
   return `
     <article class="${isLead ? 'lead-card' : 'story-card'}" data-story-id="${s.id}">
       <div class="story-kicker">${escapeHtml(s.targetSector)} · ${escapeHtml(s.outlet)}</div>
       <div class="badge-row">
         <span class="badge">${s.targetSymbol}</span>
-        <span class="badge ${dirClass}">${formatSentiment(s.direction, s.intensityWeight)}</span>
-        ${arcBadge}${invBadge}${earnBadge}
+        ${arcBadge}${earnBadge}
       </div>
-      ${isLead ? `<h2>${escapeHtml(s.headline)}</h2>` : `<h3>${escapeHtml(s.headline)}</h3>`}
-      <div class="byline">By <strong>${escapeHtml(s.reporter)}</strong> · ${new Date(s.publishedAt).toLocaleString()}</div>
+      ${isLead ? `<h2>${escapeHtml(publicHeadline)}</h2>` : `<h3>${escapeHtml(publicHeadline)}</h3>`}
+      <div class="byline">By <strong>${escapeHtml(s.reporter)}</strong> · ${new Date(s.publishedAt).toLocaleString()}${s.wasRevised ? ' · Updated' : ''}</div>
       <p class="story-summary">${escapeHtml(s.summary)}</p>
-      <div class="small muted">Source: ${escapeHtml(s.npcInvolved || 'Markets Desk')}</div>
-      <div class="impact-strip">${formatImpactSummary(s)}</div>
+      <div class="impact-strip">
+        <span class="muted">Source: ${escapeHtml(s.npcInvolved || 'Markets Desk')}</span>
+        <span class="muted">Read Article →</span>
+      </div>
     </article>
   `;
 }
 
 function renderFollowingSubcard(s) {
-  const dirClass = s.direction === 'UP' ? 'badge-up' : 'badge-down';
   const arcBadge = s.arcType
-    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()} · DAY ${s.arcDay}/${s.arcDuration}</span>`
+    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()}</span>`
     : '';
+  const publicHeadline = formatPublicHeadline(s.headline);
   return `
     <article class="following-subcard" data-story-id="${s.id}">
       <div class="story-kicker">${escapeHtml(s.targetSector)} · ${escapeHtml(s.outlet)}</div>
       <div class="badge-row">
         <span class="badge">${s.targetSymbol}</span>
-        <span class="badge ${dirClass}">${formatSentiment(s.direction, s.intensityWeight)}</span>
         ${arcBadge}
       </div>
-      <h4>${escapeHtml(s.headline)}</h4>
+      <h4>${escapeHtml(publicHeadline)}</h4>
       <div class="byline">By <strong>${escapeHtml(s.reporter)}</strong> · ${new Date(s.publishedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
       <p class="story-summary">${escapeHtml(s.summary)}</p>
-      <div class="impact-strip">${formatImpactSummary(s)}</div>
     </article>
   `;
 }
@@ -378,10 +379,10 @@ function renderFrontPage() {
   const shownArcs = activeArcs.slice(0, 6);
   $('sidebar-arcs-list').innerHTML =
     shownArcs.length === 0
-      ? '<div class="small muted">No developing stories yet. Click "Print Daily Edition" to launch today\'s top coverage.</div>'
+      ? '<div class="small muted">No developing stories yet.</div>'
       : shownArcs
           .map((a) => {
-            const pct = Math.round((a.currentDay / a.duration) * 100);
+            const latestHead = formatPublicHeadline(a.history[a.history.length - 1] || a.niche);
             return `
               <div class="arc-mini" data-arc-symbol="${a.symbol}">
                 <div class="badge-row" style="justify-content:space-between;">
@@ -389,11 +390,10 @@ function renderFrontPage() {
                     <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
                     <strong>${a.symbol}</strong>
                   </div>
-                  <span class="badge ${a.direction === 'UP' ? 'badge-up' : 'badge-down'}">${formatSentiment(a.direction, a.intensity)}</span>
+                  <span class="small muted">${escapeHtml(a.sector)}</span>
                 </div>
-                <div class="small" style="margin-top:5px;">${escapeHtml(a.history[a.history.length - 1] || a.niche)}</div>
-                <div class="small muted" style="margin-top:4px;">Day ${a.currentDay} of ${a.duration}</div>
-                <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+                <div class="small" style="margin-top:6px;">${escapeHtml(latestHead)}</div>
+                <div class="small muted" style="margin-top:4px;">Updated ${new Date(a.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
               </div>
             `;
           })
@@ -412,11 +412,42 @@ function renderFrontPage() {
 
 function renderArcsView() {
   if (state.arcs.length === 0) {
-    $('arcs-board').innerHTML = '<div class="panel"><div class="panel-body small muted">No developing stories on file yet. Click "Print Next Daily Edition" to begin coverage.</div></div>';
+    $('arcs-board').innerHTML = '<div class="panel"><div class="panel-body small muted">No developing stories on file yet.</div></div>';
     return;
   }
 
   $('arcs-board').innerHTML = state.arcs
+    .map((a) => {
+      return `
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
+              <strong style="margin-left:6px;">${a.symbol}</strong>
+            </div>
+            <span class="badge">${a.active ? 'Developing' : 'Archive'}</span>
+          </div>
+          <div class="panel-body">
+            <div class="small muted" style="margin-bottom:10px;">${escapeHtml(a.sector)} · ${escapeHtml(a.niche)}</div>
+            <ul style="margin:0;padding-left:18px;">
+              ${a.history.map((h) => `<li class="small" style="margin-bottom:5px;">${escapeHtml(formatPublicHeadline(h))}</li>`).join('')}
+            </ul>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderAdminArcsTracker() {
+  const el = $('admin-arcs-tracker');
+  if (!el) return;
+  if (state.arcs.length === 0) {
+    el.innerHTML = '<div class="small muted">No active or past Following Stories yet.</div>';
+    return;
+  }
+
+  el.innerHTML = state.arcs
     .map((a) => {
       const pct = Math.round((a.currentDay / a.duration) * 100);
       return `
@@ -425,12 +456,13 @@ function renderArcsView() {
             <div>
               <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
               <strong style="margin-left:6px;">${a.symbol}</strong>
+              <span class="badge ${a.direction === 'UP' ? 'badge-up' : 'badge-down'}" style="margin-left:4px;">${formatSentiment(a.direction, a.intensity)}</span>
             </div>
-            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? `Day ${a.currentDay} of ${a.duration}` : 'Concluded'}</span>
+            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? `Day ${a.currentDay} of ${a.duration}` : `Completed (${a.duration}/${a.duration})`}</span>
           </div>
           <div class="panel-body">
             <div class="small muted">${escapeHtml(a.sector)} · ${escapeHtml(a.niche)}</div>
-            <div class="progress-track" style="margin:8px 0 12px;"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <div class="progress-track" style="margin:8px 0 10px;"><div class="progress-fill" style="width:${pct}%"></div></div>
             <ol style="margin:0;padding-left:18px;">
               ${a.history.map((h) => `<li class="small" style="margin-bottom:4px;">${escapeHtml(h)}</li>`).join('')}
             </ol>
@@ -509,6 +541,12 @@ function renderReleaseQueue() {
       const condCount = (q.revisionConditions || []).length;
       const upstreamFlags = (q.revisionReasons || []).filter((r) => r.type === 'UPSTREAM_STORY_ALTERED');
 
+      const arcDayBadge =
+        s.arcDay && s.arcDuration
+          ? `<span class="badge badge-arc">${formatArcLabel(s.slotType)} · Day ${s.arcDay} of ${s.arcDuration}</span>`
+          : '';
+      const dirBadge = `<span class="badge ${s.direction === 'UP' ? 'badge-up' : 'badge-down'}">${s.direction} ${s.intensityWeight}/5</span>`;
+
       return `
         <div class="queue-row ${q.needsRevision ? 'flagged' : ''} ${!isQueued ? 'published' : ''}">
           <div class="queue-meta">
@@ -516,6 +554,8 @@ function renderReleaseQueue() {
               <span class="badge">#${q.sequenceOrder} · ${q.storyKey}</span>
               <span class="badge">Edition ${q.editionDay}</span>
               <span class="badge">${s.targetSymbol}</span>
+              ${dirBadge}
+              ${arcDayBadge}
               ${statusBadge}
             </div>
             <div><strong>${escapeHtml(s.headline)}</strong></div>
@@ -644,43 +684,26 @@ async function openSchemaModal(storyKey) {
 
 async function openArticleModal(storyId) {
   const { story, related } = await api(`/api/news/${storyId}`);
-  const imp = story.exchangeImpact;
   const exchangeUrl = state.status?.exchangeUrl || 'http://127.0.0.1:8080';
-
-  let impactHtml = '<div class="small muted">Published in an earlier edition prior to the current trading session.</div>';
-  if (imp && imp.ok && imp.primaryImpact) {
-    const p = imp.primaryImpact;
-    const pSign = p.pctMove >= 0 ? '+' : '';
-    const extraMoves = [
-      ...(imp.sectorImpacts || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (industry peer)`),
-      ...(imp.competitorInversions || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (rival)`),
-      ...(imp.spillovers || []).map((x) => `${x.targetSymbol} ${x.pctChange >= 0 ? '+' : ''}${x.pctChange}% (supply chain)`)
-    ];
-    impactHtml = `
-      <div class="mono">
-        Market Reaction: <strong>${p.symbol}</strong> ${p.priceBefore} Δ → <strong>${p.priceAfter} Δ</strong>
-        (<span class="${p.pctMove >= 0 ? 'up' : 'down'}">${pSign}${p.pctMove}%</span>)
-      </div>
-      ${
-        extraMoves.length > 0
-          ? `<div class="small muted" style="margin-top:6px;">Related Market Activity: ${extraMoves.join(' · ')}</div>`
-          : ''
-      }
-    `;
-  }
+  const publicHeadline = formatPublicHeadline(story.headline);
+  const arcBadge = story.arcType
+    ? `<span class="badge badge-arc">${formatArcLabel(story.arcType).toUpperCase()}</span>`
+    : '';
+  const earnBadge = story.isEarningsReport
+    ? '<span class="badge badge-arc">EARNINGS REPORT</span>'
+    : '';
 
   $('article-modal-content').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid var(--border);padding-bottom:14px;">
       <div>
         <div class="badge-row" style="margin-bottom:8px;">
           <span class="badge">${story.targetSymbol}</span>
-          <span class="badge ${story.direction === 'UP' ? 'badge-up' : 'badge-down'}">${formatSentiment(story.direction, story.intensityWeight)}</span>
           <span class="badge">${escapeHtml(story.targetSector)}</span>
-          ${story.competitorInversion ? '<span class="badge badge-inv">RIVAL SPILLOVER</span>' : ''}
+          ${arcBadge}${earnBadge}
         </div>
-        <h2 style="margin:0;font-family:var(--serif);font-size:26px;line-height:1.22;">${escapeHtml(story.headline)}</h2>
+        <h2 style="margin:0;font-family:var(--serif);font-size:26px;line-height:1.22;">${escapeHtml(publicHeadline)}</h2>
         <div class="small muted" style="margin-top:8px;">
-          By <strong>${escapeHtml(story.reporter)}</strong> | ${escapeHtml(story.outlet)} · ${new Date(story.publishedAt).toLocaleString()}
+          By <strong>${escapeHtml(story.reporter)}</strong> | ${escapeHtml(story.outlet)} · ${new Date(story.publishedAt).toLocaleString()}${story.wasRevised ? ' · Updated' : ''}
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
@@ -691,27 +714,12 @@ async function openArticleModal(storyId) {
 
     <div class="article-body">${renderClickableStoryBody(story.context)}</div>
 
-    ${
-      story.wasRevised
-        ? `<div class="editor-note-box">
-             <strong>Editor's Note:</strong> Updated prior to publication to reflect live market conditions${story.revisionSummary ? ` — ${escapeHtml(story.revisionSummary)}` : ''}.
-           </div>`
-        : ''
-    }
-
-    <div class="outcome-box">
-      <div class="small muted"><strong>Analyst Outlook:</strong></div>
-      <div>${escapeHtml(story.expectedOutcome)}</div>
-    </div>
-
-    <div class="impact-box">
-      <div class="small muted" style="margin-bottom:4px;"><strong>Market Reaction on 0xExchange:</strong></div>
-      ${impactHtml}
-    </div>
-
     <div class="badge-row" style="margin-bottom:14px;">
       <span class="small muted">Topics:</span>
-      ${story.tags.map((t) => `<button class="tag-btn" data-pick-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join('')}
+      ${story.tags
+        .filter((t) => !/^(ArcDay|CompetitorInversion|Rival Spillover|RevisedLive|Updated Edition)/i.test(t))
+        .map((t) => `<button class="tag-btn" data-pick-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`)
+        .join('')}
     </div>
 
     ${
@@ -722,7 +730,7 @@ async function openArticleModal(storyId) {
                .map(
                  (r) => `<div class="related-item" data-open-related="${r.id}">
                    <div class="small muted">${r.targetSymbol} · ${r.outlet} · ${new Date(r.publishedAt).toLocaleDateString()}</div>
-                   <div><strong>${escapeHtml(r.headline)}</strong></div>
+                   <div><strong>${escapeHtml(formatPublicHeadline(r.headline))}</strong></div>
                  </div>`
                )
                .join('')}
@@ -780,7 +788,7 @@ function bindEvents() {
   });
 
   ['filter-search', 'filter-symbol', 'filter-sector', 'filter-direction', 'filter-type', 'filter-outlet'].forEach(
-    (id) => $(id).addEventListener(id === 'filter-search' ? 'input' : 'change', renderFrontPage)
+    (id) => $(id)?.addEventListener(id === 'filter-search' ? 'input' : 'change', renderFrontPage)
   );
 
   $('btn-clear-tag').addEventListener('click', () => {

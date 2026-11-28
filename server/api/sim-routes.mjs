@@ -40,7 +40,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-news1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-real1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);

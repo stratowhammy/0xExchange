@@ -69,20 +69,20 @@ function buildArcHeadline(asset, direction, arc) {
   const day = arc.currentDay;
   if (direction === 'UP') {
     const templates = [
-      `Day ${day}: ${asset.name} (${asset.symbol}) Surges on Fresh Breakthrough Momentum`,
-      `Day ${day}: Big Buyers Pile Into ${asset.name} as ${asset.sector} Rally Expands`,
-      `Day ${day}: ${asset.symbol} Extends Winning Streak Amid Rising Demand`,
-      `Day ${day}: Analysts Lift Targets for ${asset.name} After Strong Follow-Through`,
-      `Day ${day}: ${asset.name} Caps Multi-Day Climb With Historic Sector Lead`
+      `${asset.name} (${asset.symbol}) Surges on Fresh Breakthrough Momentum`,
+      `Big Buyers Pile Into ${asset.name} as ${asset.sector} Rally Expands`,
+      `${asset.symbol} Extends Winning Streak Amid Rising Demand`,
+      `Analysts Lift Targets for ${asset.name} After Strong Follow-Through`,
+      `${asset.name} Caps Broad Climb With Commanding Sector Lead`
     ];
     return templates[(day - 1) % templates.length];
   }
   const templates = [
-    `Day ${day}: ${asset.name} (${asset.symbol}) Drops as New Pressures Hit ${asset.sector}`,
-    `Day ${day}: Traders Pull Back From ${asset.name} While Supply Questions Grow`,
-    `Day ${day}: ${asset.symbol} Slides Further as Investors Reassess Costs`,
-    `Day ${day}: Concerns Deepen Around ${asset.name} Following Latest Industry Checks`,
-    `Day ${day}: ${asset.name} Faces Tough Reset as Multi-Day Selloff Concludes`
+    `${asset.name} (${asset.symbol}) Drops as New Pressures Hit ${asset.sector}`,
+    `Traders Pull Back From ${asset.name} While Supply Questions Grow`,
+    `${asset.symbol} Slides Further as Investors Reassess Costs`,
+    `Concerns Deepen Around ${asset.name} Following Latest Industry Checks`,
+    `${asset.name} Faces Tough Reset as Broad Selloff Deepens`
   ];
   return templates[(day - 1) % templates.length];
 }
@@ -162,7 +162,7 @@ export async function generateNewsStory({
     : `"Investors and market watchers need to keep a close eye on the ripple effects here—when ${asset.symbol} hits a bump, costs and bottlenecks can spread fast," cautioned ${npcFull}.`;
 
   const arcIntro = arc
-    ? `In Day ${arc.currentDay} of this developing ${arc.duration}-day story${arc.history?.length ? ` (following "${arc.history[arc.history.length - 1]}")` : ''}, `
+    ? `In the latest developments around this unfolding story${arc.history?.length ? ` (following "${arc.history[arc.history.length - 1]}")` : ''}, `
     : 'In fresh market action today, ';
 
   const scopeSentence = impactScope === 'SECTOR'

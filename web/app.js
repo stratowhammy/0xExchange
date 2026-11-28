@@ -1,4 +1,4 @@
-const UI_VERSION = '2026-11-28-news1';
+const UI_VERSION = '2026-11-28-real1';
 
 const state = {
   activeView: 'trade',
@@ -132,7 +132,7 @@ async function loadCentralBankAndBonds(refresh = false) {
 
 async function loadEvents() {
   state.events = await api('/api/sim/events?limit=40');
-  const latestNews = state.events.find((e) => e.eventType === 'NEWS' || e.eventType === 'CONTAGION' || e.eventType === 'TICK');
+  const latestNews = state.events.find((e) => e.eventType === 'NEWS' || e.eventType === 'CENTRAL_BANK');
   if (latestNews) {
     $('latest-headline').textContent = latestNews.headline;
   }
@@ -171,7 +171,6 @@ async function loadTeacherData() {
 function renderTopBenchmarks() {
   if (!state.overview) return;
   const bar = $('topbar-benchmarks');
-  const fiatPill = bar.querySelector('.bench-fiat').outerHTML;
   const cbRateStr = state.centralBank ? `${Number(state.centralBank.policyRate).toFixed(2)}%` : '4.25%';
   const cbPill = `
     <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Delta Central Bank Policy Rate (Click to view Treasury Bonds)">
@@ -196,7 +195,7 @@ function renderTopBenchmarks() {
       `;
     })
     .join('');
-  bar.innerHTML = fiatPill + cbPill + pills;
+  bar.innerHTML = cbPill + pills;
   $('topbar-cb-pill')?.addEventListener('click', () => switchView('bonds'));
   bar.querySelectorAll('[data-jump-symbol]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jumpSymbol, true));
@@ -236,7 +235,7 @@ function renderWatchlist() {
           </div>
           <div class="watch-right">
             <div>${fmtPrice(m.currentPrice, m)}</div>
-            <div class="small ${cls}">${sign}${m.changePct.toFixed(2)}% · ${fmtCountdown(msLeft)}</div>
+            <div class="small ${cls}">${sign}${m.changePct.toFixed(2)}%</div>
           </div>
         </div>
       `;
@@ -611,9 +610,10 @@ function renderActivityTab() {
   if (state.activeSubTab === 'tape') {
     const trades = state.dossier?.recentTrades || [];
     if (trades.length === 0) {
-      container.innerHTML = '<div class="muted">No trades executed on this security yet. Submit an order or trigger a 15m tick!</div>';
+      container.innerHTML = '<div class="muted">No recent trades recorded for this security.</div>';
       return;
     }
+    const formatParty = (id) => (id === 'MARKET_MAKER' ? 'Liquidity Desk' : id);
     container.innerHTML = `
       <table>
         <thead><tr><th>Time</th><th>Price (Δ)</th><th>Qty</th><th>Total (Δ)</th><th>Buyer</th><th>Seller</th></tr></thead>
@@ -626,8 +626,8 @@ function renderActivityTab() {
                 <td class="mono ${t.isMakerBuyer ? 'down' : 'up'}">${fmtPrice(t.price, state.dossier.asset)}</td>
                 <td class="mono">${fmtNum(t.quantity, stepDecimals(state.dossier.asset.qtyPrecision))}</td>
                 <td class="mono">${fmtNum(t.quoteQuantity, 2)}</td>
-                <td>${t.buyerId}</td>
-                <td>${t.sellerId}</td>
+                <td>${formatParty(t.buyerId)}</td>
+                <td>${formatParty(t.sellerId)}</td>
               </tr>`
             )
             .join('')}
@@ -637,7 +637,7 @@ function renderActivityTab() {
   } else if (state.activeSubTab === 'open-orders') {
     const orders = state.portfolio?.openOrders || [];
     if (orders.length === 0) {
-      container.innerHTML = '<div class="muted">No open resting orders for the active student account.</div>';
+      container.innerHTML = '<div class="muted">No open orders on this account.</div>';
       return;
     }
     container.innerHTML = `
@@ -676,7 +676,7 @@ function renderActivityTab() {
   } else if (state.activeSubTab === 'my-trades') {
     const trades = state.portfolio?.recentTrades || [];
     if (trades.length === 0) {
-      container.innerHTML = '<div class="muted">This student has not executed any trades yet.</div>';
+      container.innerHTML = '<div class="muted">No trade executions on this account yet.</div>';
       return;
     }
     container.innerHTML = `
@@ -701,15 +701,17 @@ function renderActivityTab() {
       </table>
     `;
   } else if (state.activeSubTab === 'feed') {
-    if (state.events.length === 0) {
-      container.innerHTML = '<div class="muted">No market events logged yet.</div>';
+    const publicEvents = state.events.filter((e) => e.eventType !== 'TICK');
+    if (publicEvents.length === 0) {
+      container.innerHTML = '<div class="muted">No market wire announcements yet.</div>';
       return;
     }
-    container.innerHTML = state.events
+    const labelMap = { NEWS: 'WIRE', CENTRAL_BANK: 'CENTRAL BANK', CONTAGION: 'SECTOR', SCENARIO: 'ALERT' };
+    container.innerHTML = publicEvents
       .map(
         (e) => `
         <div class="feed-item">
-          <span class="badge">${e.eventType}</span>
+          <span class="badge">${labelMap[e.eventType] || e.eventType}</span>
           <div>
             <div>${e.headline}</div>
             <div class="small muted">${new Date(e.timestamp).toLocaleTimeString()}</div>
@@ -726,7 +728,7 @@ function syncTicketBounds() {
   const dec = stepDecimals(asset.pricePrecision);
   const minP = (market.currentPrice * 0.95).toFixed(dec);
   const maxP = (market.currentPrice * 1.05).toFixed(dec);
-  $('band-bounds-hint').textContent = `±5% Band: ${minP}–${maxP}`;
+  $('band-bounds-hint').textContent = `Price Collar: ${minP}–${maxP}`;
 
   const priceInput = $('order-price');
   if (!priceInput.value || priceInput.dataset.symbol !== asset.symbol) {
@@ -789,7 +791,7 @@ function renderDossierCatalog(selectedSymbol = state.activeSymbol) {
       const isActive = item.symbol === selectedSymbol ? 'active' : '';
       const priceText = isFiat ? '1.00 Δ (Fixed)' : `${fmtPrice(item.currentPrice, item)} Δ`;
       const chg = isFiat
-        ? '<span class="badge badge-band">Constant Peg</span>'
+        ? '<span class="badge badge-band">Settlement Unit</span>'
         : `<span class="${item.changePct >= 0 ? 'up' : 'down'} mono">${item.changePct >= 0 ? '+' : ''}${item.changePct.toFixed(2)}%</span>`;
 
       return `
@@ -823,7 +825,7 @@ async function renderDossierDetail(symbol) {
     detailEl.innerHTML = `
       <h3>Δ — ${f.name}</h3>
       <span class="badge badge-band">${f.category}</span>
-      <p style="margin-top:10px;"><strong>Constant Valuation:</strong> 1.00 Δ (Exchange Unit of Account)</p>
+      <p style="margin-top:10px;"><strong>Settlement Unit:</strong> 1.00 Δ (Exchange Unit of Account)</p>
       <p>${f.backstory.replace(/\n\n/g, '</p><p>')}</p>
     `;
     return;
@@ -1096,7 +1098,7 @@ function renderPortfolioView() {
 
   $('leaderboard-table').innerHTML = `
     <table>
-      <thead><tr><th>#</th><th>Student</th><th>NAV (Δ)</th><th>P&amp;L %</th><th>Cash Δ</th><th>Top Asset</th><th>Trades</th></tr></thead>
+      <thead><tr><th>#</th><th>Account</th><th>NAV (Δ)</th><th>P&amp;L %</th><th>Cash Δ</th><th>Top Asset</th><th>Trades</th></tr></thead>
       <tbody>
         ${state.leaderboard
           .map(
@@ -1490,9 +1492,7 @@ function connectSSE() {
 
   es.addEventListener('trade', handleUpdate);
   es.addEventListener('book', handleUpdate);
-  es.addEventListener('tick', async (ev) => {
-    const data = JSON.parse(ev.data);
-    $('latest-headline').textContent = data.headline;
+  es.addEventListener('tick', async () => {
     await handleUpdate();
   });
   es.addEventListener('news', async (ev) => {

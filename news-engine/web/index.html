@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xNews — The AI Markets Chronicle</title>
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -21,8 +21,6 @@
       </div>
 
       <div class="masthead-actions">
-        <button class="btn btn-primary btn-sm" id="btn-quick-breaking">+ File Breaking News</button>
-        <button class="btn btn-accent btn-sm" id="btn-quick-edition">Print Daily Edition</button>
         <a class="btn btn-ghost btn-sm" id="link-exchange-home" href="http://127.0.0.1:8080" target="_blank" rel="noopener">0xExchange Markets ↗</a>
       </div>
     </div>
@@ -32,7 +30,7 @@
         <div class="news-badge">0xNews</div>
         <div class="nameplate-text">
           <h1>The AI Markets Chronicle</h1>
-          <div class="subtitle">Business, Technology &amp; Markets · Independent Coverage of 0xExchange</div>
+          <div class="subtitle">Business, Technology &amp; Markets · Independent Financial Press</div>
         </div>
       </div>
     </div>
@@ -47,9 +45,9 @@
     <nav class="news-nav">
       <button class="nav-tab active" data-view="frontpage">Front Page</button>
       <button class="nav-tab" data-view="arcs">Following Stories</button>
-      <button class="nav-tab" data-view="newsroom">Editorial Desk</button>
+      <button class="nav-tab" data-view="newsroom" style="opacity:0.75;">Editorial Desk</button>
       <div class="nav-spacer"></div>
-      <div class="small muted" id="auto-status-pill">Wire Schedule: —</div>
+      <div class="small muted hidden" id="auto-status-pill">Wire Schedule: —</div>
     </nav>
   </header>
 
@@ -63,11 +61,6 @@
         </select>
         <select id="filter-sector">
           <option value="">All Industries</option>
-        </select>
-        <select id="filter-direction">
-          <option value="">All Outlooks</option>
-          <option value="UP">Bullish (Gains)</option>
-          <option value="DOWN">Bearish (Declines)</option>
         </select>
         <select id="filter-type">
           <option value="">All Sections</option>
@@ -105,13 +98,35 @@
           <h2>Following Stories</h2>
           <p class="muted">Follow major cover stories and ongoing investigations as new developments unfold across editions.</p>
         </div>
-        <button class="btn btn-accent btn-sm" id="btn-advance-edition">Print Next Daily Edition</button>
       </div>
       <div class="arcs-board" id="arcs-board"></div>
     </section>
 
-    <!-- VIEW 3: EDITORIAL DESK -->
+    <!-- VIEW 3: EDITORIAL DESK (ADMIN) -->
     <section id="view-newsroom" class="view">
+      <div class="section-header-row">
+        <div>
+          <h2>Editorial Desk &amp; Admin Dashboard</h2>
+          <p class="muted">Internal newsroom controls, Following Story day progress, sentiment metadata, and DeepSeek pre-publish revision controls.</p>
+        </div>
+        <div class="inline-row">
+          <button class="btn btn-primary btn-sm" id="btn-quick-breaking">+ File Breaking News</button>
+          <button class="btn btn-accent btn-sm" id="btn-quick-edition">Print Daily Edition</button>
+          <button class="btn btn-ghost btn-sm" id="btn-advance-edition">Advance Following Stories</button>
+        </div>
+      </div>
+
+      <!-- Admin-Only Following Stories Progress Tracker (Day X of Y + Direction + Intensity) -->
+      <div class="panel" style="margin-bottom:16px;">
+        <div class="panel-header">
+          <h3>Following Stories — Admin Progress Tracker</h3>
+          <span class="small muted">Day X of Y, Direction &amp; Significance (Hidden from public readers)</span>
+        </div>
+        <div class="panel-body">
+          <div class="arcs-board" id="admin-arcs-tracker"></div>
+        </div>
+      </div>
+
       <div class="newsroom-grid">
         <div class="panel">
           <div class="panel-header">
@@ -282,6 +297,6 @@
     <div class="article-modal" id="schema-modal-content"></div>
   </div>
 
-  <script src="/app.js?v=4" type="module"></script>
+  <script src="/app.js?v=5" type="module"></script>
 </body>
 </html>

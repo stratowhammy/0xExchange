@@ -440,7 +440,7 @@ export class NewsService {
       const npcFull = `${npc.name}, ${npc.title} at ${npc.institution}`;
       const link = `[${asset.name}](${this.bridge.exchangeUrl}/?symbol=${asset.symbol})`;
       const headline = arc
-        ? `Day 1: ${asset.name} (${asset.symbol}) Draws Market Focus in ${asset.sector}`
+        ? `${asset.name} (${asset.symbol}) Draws Heavy Market Focus Across ${asset.sector}`
         : `${asset.name} (${asset.symbol}) Sets Key Watchpoints for Today's Session`;
 
       const context = [
