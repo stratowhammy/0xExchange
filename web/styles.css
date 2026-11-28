@@ -74,13 +74,21 @@ body {
 }
 
 .brand-logo {
-  background: linear-gradient(135deg, #2563eb, #06b6d4);
-  color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-  padding: 5px 9px;
-  border-radius: 6px;
-  letter-spacing: 0.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.brand-logo-img {
+  display: block;
+  height: 36px;
+  width: auto;
+  object-fit: contain;
 }
 
 .brand-meta {
