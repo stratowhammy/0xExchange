@@ -1,0 +1,1855 @@
+const UI_VERSION = '2026-11-28-cb1';
+
+const state = {
+  activeView: 'trade',
+  activeSymbol: 'VRTX',
+  activeAccountId: 'alice',
+  orderSide: 'BUY',
+  orderType: 'LIMIT',
+  chartInterval: '15m',
+  chartZoomPreset: 'ALL',
+  chartNeedsFit: true,
+  lastChartKey: null,
+  smaOverlays: { 20: true, 50: false, 100: false, 200: false },
+  activeSubTab: 'tape',
+  overview: null,
+  dossier: null,
+  portfolio: null,
+  graph: null,
+  scenarios: [],
+  schedule: null,
+  events: [],
+  leaderboard: [],
+  centralBank: null,
+  bondOfferings: [],
+  selectedBondSeries: 'DTB-2Y',
+  cbUseNative: false,
+  mapFocusSymbol: 'NRG'
+};
+
+const $ = (id) => document.getElementById(id);
+
+function fmtNum(val, decimals = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  });
+}
+
+function stepDecimals(step) {
+  const s = String(step || 0.01);
+  return s.includes('.') ? s.split('.')[1].length : 0;
+}
+
+function fmtPrice(val, asset) {
+  const dec = asset ? stepDecimals(asset.pricePrecision) : 2;
+  return fmtNum(val, dec);
+}
+
+function fmtCountdown(ms) {
+  if (ms === null || ms === undefined) return '—';
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function showToast(msg, type = 'info') {
+  const container = $('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+async function api(url, options = {}) {
+  const headers = {
+    'X-Account-Id': state.activeAccountId,
+    ...(options.headers || {})
+  };
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.msg || data.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+// ---- Data Loaders ----
+
+async function loadAccounts() {
+  const accounts = await api('/api/sim/accounts');
+  const students = accounts.filter((a) => a.role === 'STUDENT');
+  const sel = $('account-select');
+  sel.innerHTML = students
+    .map((a) => `<option value="${a.id}">${a.displayName} (${a.id})</option>`)
+    .join('');
+  if (!students.some((s) => s.id === state.activeAccountId) && students.length > 0) {
+    state.activeAccountId = students[0].id;
+  }
+  sel.value = state.activeAccountId;
+}
+
+async function loadOverview() {
+  state.overview = await api('/api/sim/overview');
+  renderTopBenchmarks();
+  renderWatchlist();
+  if (state.activeView === 'dossiers') renderDossierCatalog();
+}
+
+async function loadActiveAsset() {
+  state.dossier = await api(`/api/sim/asset/${state.activeSymbol}`);
+  renderActiveAsset();
+  renderOrderBook();
+  renderChart();
+  renderActivityTab();
+  syncTicketBounds();
+}
+
+async function loadPortfolio() {
+  state.portfolio = await api(`/api/sim/accounts/${encodeURIComponent(state.activeAccountId)}/portfolio`);
+  $('header-nav-value').textContent = `${fmtNum(state.portfolio.netAssetValueDelta, 2)} Δ`;
+  syncTicketAvailable();
+  if (state.activeView === 'portfolio') renderPortfolioView();
+  if (state.activeView === 'bonds') renderBondsView();
+  if (state.activeSubTab === 'open-orders' || state.activeSubTab === 'my-trades') renderActivityTab();
+}
+
+async function loadCentralBankAndBonds(refresh = false) {
+  const [cbState, offerData] = await Promise.all([
+    api(`/api/sim/central-bank/state${refresh ? '?refresh=1' : ''}`),
+    api('/api/sim/bonds/offerings')
+  ]);
+  state.centralBank = cbState;
+  state.bondOfferings = offerData.offerings || cbState.offerings || [];
+  renderTopBenchmarks();
+  if (state.activeView === 'bonds') renderBondsView();
+  if (state.activeView === 'central-bank') renderCentralBankView();
+}
+
+async function loadEvents() {
+  state.events = await api('/api/sim/events?limit=40');
+  const latestNews = state.events.find((e) => e.eventType === 'NEWS' || e.eventType === 'CONTAGION' || e.eventType === 'TICK');
+  if (latestNews) {
+    $('latest-headline').textContent = latestNews.headline;
+  }
+  if (state.activeSubTab === 'feed') renderActivityTab();
+}
+
+async function loadInterconnections() {
+  state.graph = await api('/api/sim/interconnections');
+  const sel = $('map-focus-select');
+  if (sel.options.length === 0) {
+    sel.innerHTML = state.graph.nodes
+      .map((n) => `<option value="${n.symbol}">${n.symbol} — ${n.name}</option>`)
+      .join('');
+    sel.value = state.mapFocusSymbol;
+  }
+  if (state.activeView === 'interconnections') renderInterconnectionMap();
+}
+
+async function loadLeaderboard() {
+  state.leaderboard = await api('/api/sim/leaderboard');
+  if (state.activeView === 'portfolio') renderPortfolioView();
+}
+
+async function loadTeacherData() {
+  const [scenarios, schedule] = await Promise.all([
+    api('/api/sim/teacher/scenarios'),
+    api('/api/sim/schedule')
+  ]);
+  state.scenarios = scenarios;
+  state.schedule = schedule;
+  if (state.activeView === 'teacher') renderTeacherView();
+}
+
+// ---- Renderers ----
+
+function renderTopBenchmarks() {
+  if (!state.overview) return;
+  const bar = $('topbar-benchmarks');
+  const fiatPill = bar.querySelector('.bench-fiat').outerHTML;
+  const cbRateStr = state.centralBank ? `${Number(state.centralBank.policyRate).toFixed(2)}%` : '4.25%';
+  const cbPill = `
+    <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Delta Central Bank Policy Rate (Click to view Treasury Bonds)">
+      <span class="bench-sym">CB Rate</span>
+      <span class="mono" id="topbar-cb-rate">${cbRateStr}</span>
+      <span class="bench-tag">DELTA CB</span>
+    </div>
+  `;
+  const benchTickers = ['OHM', 'ZTA', 'NRG', 'CMP'];
+  const pills = benchTickers
+    .map((sym) => {
+      const m = state.overview.markets.find((x) => x.symbol === sym);
+      if (!m) return '';
+      const cls = m.changePct >= 0 ? 'up' : 'down';
+      const sign = m.changePct >= 0 ? '+' : '';
+      return `
+        <div class="bench-pill" data-jump-symbol="${m.symbol}">
+          <span class="bench-sym">${m.symbol}</span>
+          <span class="mono">${fmtPrice(m.currentPrice, m)} Δ</span>
+          <span class="${cls} mono">${sign}${m.changePct.toFixed(2)}%</span>
+        </div>
+      `;
+    })
+    .join('');
+  bar.innerHTML = fiatPill + cbPill + pills;
+  $('topbar-cb-pill')?.addEventListener('click', () => switchView('bonds'));
+  bar.querySelectorAll('[data-jump-symbol]').forEach((el) => {
+    el.addEventListener('click', () => selectSymbol(el.dataset.jumpSymbol, true));
+  });
+}
+
+function renderWatchlist() {
+  if (!state.overview) return;
+  const query = ($('watchlist-search').value || '').trim().toLowerCase();
+  const sector = $('watchlist-sector').value;
+  const now = Date.now();
+
+  const filtered = state.overview.markets.filter((m) => {
+    const matchesSector = sector === 'ALL' || m.category === sector || m.sector === sector;
+    const matchesQuery =
+      !query ||
+      m.symbol.toLowerCase().includes(query) ||
+      m.name.toLowerCase().includes(query) ||
+      m.sector.toLowerCase().includes(query);
+    return matchesSector && matchesQuery;
+  });
+
+  $('watchlist-items').innerHTML = filtered
+    .map((m) => {
+      const active = m.symbol === state.activeSymbol ? 'active' : '';
+      const cls = m.changePct >= 0 ? 'up' : 'down';
+      const sign = m.changePct >= 0 ? '+' : '';
+      const msLeft = m.nextTickAt ? Math.max(0, m.nextTickAt - now) : m.msUntilTick;
+      return `
+        <div class="watch-row ${active}" data-symbol="${m.symbol}">
+          <div>
+            <div class="watch-top">
+              <span class="watch-sym">${m.symbol}</span>
+              <span class="watch-cat">${m.sector}</span>
+            </div>
+            <div class="small muted">${m.name}</div>
+          </div>
+          <div class="watch-right">
+            <div>${fmtPrice(m.currentPrice, m)}</div>
+            <div class="small ${cls}">${sign}${m.changePct.toFixed(2)}% · ${fmtCountdown(msLeft)}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('watchlist-items').querySelectorAll('.watch-row').forEach((el) => {
+    el.addEventListener('click', () => selectSymbol(el.dataset.symbol));
+  });
+}
+
+function renderActiveAsset() {
+  if (!state.dossier) return;
+  const { asset, market } = state.dossier;
+  $('active-symbol').textContent = asset.symbol;
+  $('active-category').textContent = asset.category;
+  $('active-sector').textContent = asset.sector;
+  $('active-name').textContent = asset.name;
+  $('active-tagline').textContent = asset.tagline;
+  $('active-price').textContent = `${fmtPrice(market.currentPrice, asset)} Δ`;
+
+  const chgEl = $('active-change');
+  const sign = market.changePct >= 0 ? '+' : '';
+  chgEl.textContent = `${sign}${market.changePct.toFixed(2)}%`;
+  chgEl.className = `stat-value ${market.changePct >= 0 ? 'up' : 'down'}`;
+
+  $('active-highlow').textContent = `${fmtPrice(market.highPrice, asset)} / ${fmtPrice(market.lowPrice, asset)}`;
+  $('active-volume').textContent = `${fmtNum(market.volume24h, stepDecimals(asset.qtyPrecision))} ${asset.symbol}`;
+
+  const msLeft = market.nextTickAt ? Math.max(0, market.nextTickAt - Date.now()) : market.msUntilTick;
+  $('active-countdown').textContent = fmtCountdown(msLeft);
+
+  document.querySelectorAll('.ticket-ticker').forEach((el) => {
+    el.textContent = asset.symbol;
+  });
+  updateTicketButtonText();
+}
+
+function renderOrderBook() {
+  if (!state.dossier) return;
+  const { asset, orderBook } = state.dossier;
+  const mid = orderBook.currentPrice;
+
+  const asksSorted = [...orderBook.asks].sort((a, b) => b.price - a.price).slice(-12);
+  const bidsSorted = [...orderBook.bids].sort((a, b) => b.price - a.price).slice(0, 12);
+
+  const maxAskQty = Math.max(1e-9, ...asksSorted.map((o) => o.remaining));
+  const maxBidQty = Math.max(1e-9, ...bidsSorted.map((o) => o.remaining));
+
+  $('ob-asks').innerHTML = asksSorted
+    .map((o) => {
+      const pctBar = Math.min(100, Math.round((o.remaining / maxAskQty) * 100));
+      return `
+        <div class="ob-row ask" data-ob-price="${o.price}">
+          <div class="ob-depth-bar" style="width:${pctBar}%"></div>
+          <span class="down">${fmtPrice(o.price, asset)}</span>
+          <span>${fmtNum(o.remaining, stepDecimals(asset.qtyPrecision))}</span>
+          <span>${fmtNum(o.totalDelta, 2)}</span>
+          <span class="muted">${o.pctFromPrice >= 0 ? '+' : ''}${o.pctFromPrice.toFixed(1)}%</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('ob-bids').innerHTML = bidsSorted
+    .map((o) => {
+      const pctBar = Math.min(100, Math.round((o.remaining / maxBidQty) * 100));
+      return `
+        <div class="ob-row bid" data-ob-price="${o.price}">
+          <div class="ob-depth-bar" style="width:${pctBar}%"></div>
+          <span class="up">${fmtPrice(o.price, asset)}</span>
+          <span>${fmtNum(o.remaining, stepDecimals(asset.qtyPrecision))}</span>
+          <span>${fmtNum(o.totalDelta, 2)}</span>
+          <span class="muted">${o.pctFromPrice >= 0 ? '+' : ''}${o.pctFromPrice.toFixed(1)}%</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('ob-mid-price').textContent = `${fmtPrice(mid, asset)} Δ`;
+  const bestAsk = orderBook.asks[0]?.price;
+  const bestBid = orderBook.bids[0]?.price;
+  if (bestAsk && bestBid) {
+    const spreadPct = (((bestAsk - bestBid) / mid) * 100).toFixed(2);
+    $('ob-spread-pct').textContent = `Spread: ${spreadPct}%`;
+  } else {
+    $('ob-spread-pct').textContent = 'Spread: —';
+  }
+
+  document.querySelectorAll('.ob-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      $('order-price').value = row.dataset.obPrice;
+      recalcTicketTotal();
+    });
+  });
+}
+
+const SMA_CONFIGS = [
+  { period: 20, color: '#38bdf8', label: 'SMA20' },
+  { period: 50, color: '#f59e0b', label: 'SMA50' },
+  { period: 100, color: '#c084fc', label: 'SMA100' },
+  { period: 200, color: '#f472b6', label: 'SMA200' }
+];
+
+const tv = {
+  chart: null,
+  candleSeries: null,
+  volumeSeries: null,
+  smaSeries: {},
+  candles: [],
+  smaByTime: {},
+  candleByTime: new Map()
+};
+
+function computeSMA(candles, period) {
+  const out = [];
+  if (candles.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < candles.length; i++) {
+    sum += candles[i].close;
+    if (i >= period) sum -= candles[i - period].close;
+    if (i >= period - 1) {
+      out.push({ time: candles[i].time, value: sum / period });
+    }
+  }
+  return out;
+}
+
+function normalizeTvCandles(rawCandles) {
+  const sorted = [...rawCandles].sort((a, b) => a.openTime - b.openTime);
+  const bySec = new Map();
+  for (const c of sorted) {
+    const t = Math.floor(c.openTime / 1000);
+    const prev = bySec.get(t);
+    if (!prev) {
+      bySec.set(t, {
+        time: t,
+        open: Number(c.open),
+        high: Number(c.high),
+        low: Number(c.low),
+        close: Number(c.close),
+        volume: Number(c.volume || 0)
+      });
+    } else {
+      prev.high = Math.max(prev.high, Number(c.high));
+      prev.low = Math.min(prev.low, Number(c.low));
+      prev.close = Number(c.close);
+      prev.volume += Number(c.volume || 0);
+    }
+  }
+  return Array.from(bySec.values()).sort((a, b) => a.time - b.time);
+}
+
+function formatAxisTime(sec) {
+  const d = new Date(sec * 1000);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderChartLegend(timeSec = null) {
+  const legendEl = $('chart-legend-bar');
+  if (!legendEl || tv.candles.length === 0 || !state.dossier) return;
+  const c = (timeSec !== null && tv.candleByTime.get(timeSec)) || tv.candles[tv.candles.length - 1];
+  const asset = state.dossier.asset;
+  const cls = c.close >= c.open ? 'up' : 'down';
+
+  const smaItems = SMA_CONFIGS.filter((cfg) => state.smaOverlays[cfg.period])
+    .map((cfg) => {
+      const val = tv.smaByTime[cfg.period]?.get(c.time);
+      return `<span style="color:${cfg.color}">${cfg.label}: ${val !== undefined ? fmtPrice(val, asset) : 'n/a'}</span>`;
+    })
+    .join('');
+
+  legendEl.innerHTML = `
+    <span>${formatAxisTime(c.time)}</span>
+    <span>O <strong class="${cls}">${fmtPrice(c.open, asset)}</strong></span>
+    <span>H <strong class="${cls}">${fmtPrice(c.high, asset)}</strong></span>
+    <span>L <strong class="${cls}">${fmtPrice(c.low, asset)}</strong></span>
+    <span>C <strong class="${cls}">${fmtPrice(c.close, asset)}</strong></span>
+    <span>Vol <strong>${fmtNum(c.volume, stepDecimals(asset.qtyPrecision))}</strong></span>
+    <span class="muted">(${tv.candles.length} bars)</span>
+    ${smaItems}
+  `;
+}
+
+function ensureTvChart() {
+  if (tv.chart) return;
+  const container = $('tv-chart-container');
+  if (!container || !window.LightweightCharts) return;
+
+  tv.chart = window.LightweightCharts.createChart(container, {
+    width: Math.max(300, container.clientWidth),
+    height: Math.max(240, container.clientHeight || 335),
+    layout: {
+      background: { color: '#131722' },
+      textColor: '#9aa5be',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontSize: 11
+    },
+    grid: {
+      vertLines: { color: 'rgba(36, 43, 61, 0.55)' },
+      horzLines: { color: 'rgba(36, 43, 61, 0.55)' }
+    },
+    crosshair: {
+      mode: window.LightweightCharts.CrosshairMode.Normal
+    },
+    rightPriceScale: {
+      borderColor: '#242b3d',
+      scaleMargins: { top: 0.08, bottom: 0.22 }
+    },
+    timeScale: {
+      borderColor: '#242b3d',
+      timeVisible: true,
+      secondsVisible: false,
+      rightOffset: 4,
+      barSpacing: 6,
+      minBarSpacing: 0.6
+    },
+    handleScroll: {
+      mouseWheel: true,
+      pressedMouseMove: true,
+      horzTouchDrag: true,
+      vertTouchDrag: false
+    },
+    handleScale: {
+      mouseWheel: true,
+      pinch: true,
+      axisPressedMouseMove: { time: true, price: true }
+    }
+  });
+
+  tv.candleSeries = tv.chart.addCandlestickSeries({
+    upColor: '#16c784',
+    downColor: '#ea3943',
+    borderVisible: false,
+    wickUpColor: '#16c784',
+    wickDownColor: '#ea3943'
+  });
+
+  tv.volumeSeries = tv.chart.addHistogramSeries({
+    priceFormat: { type: 'volume' },
+    priceScaleId: ''
+  });
+  tv.volumeSeries.priceScale().applyOptions({
+    scaleMargins: { top: 0.8, bottom: 0 }
+  });
+
+  for (const cfg of SMA_CONFIGS) {
+    tv.smaSeries[cfg.period] = tv.chart.addLineSeries({
+      color: cfg.color,
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: true,
+      visible: Boolean(state.smaOverlays[cfg.period])
+    });
+  }
+
+  tv.chart.subscribeCrosshairMove((param) => {
+    if (param && param.time) {
+      renderChartLegend(Number(param.time));
+    } else {
+      renderChartLegend(null);
+    }
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      if (!tv.chart || !container) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 50 && h > 50) {
+        tv.chart.resize(w, h);
+      }
+    });
+    ro.observe(container);
+  }
+}
+
+function applyChartZoomPreset(preset) {
+  if (!tv.chart || tv.candles.length === 0) return;
+  state.chartZoomPreset = preset;
+  document.querySelectorAll('.chart-ranges .btn-chip').forEach((b) => {
+    b.classList.toggle('active', b.dataset.range === preset);
+  });
+
+  if (preset === 'ALL') {
+    tv.chart.timeScale().fitContent();
+  } else {
+    const count = Number(preset);
+    const total = tv.candles.length;
+    tv.chart.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, total - count),
+      to: total + 2
+    });
+  }
+}
+
+function zoomChartBy(factor) {
+  if (!tv.chart || tv.candles.length === 0) return;
+  const range = tv.chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const span = Math.max(8, range.to - range.from);
+  const nextSpan = Math.max(8, Math.min(tv.candles.length + 10, span * factor));
+  const center = (range.from + range.to) / 2;
+  tv.chart.timeScale().setVisibleLogicalRange({
+    from: center - nextSpan / 2,
+    to: center + nextSpan / 2
+  });
+  state.chartZoomPreset = null;
+  document.querySelectorAll('.chart-ranges .btn-chip').forEach((b) => b.classList.remove('active'));
+}
+
+function renderChart() {
+  if (!state.dossier) return;
+  ensureTvChart();
+  if (!tv.chart) return;
+
+  const raw = state.chartInterval === '1m' ? state.dossier.candles1m : state.dossier.candles15m;
+  if (!raw || raw.length === 0) return;
+
+  const asset = state.dossier.asset;
+  const dec = stepDecimals(asset.pricePrecision);
+  const candles = normalizeTvCandles(raw);
+  tv.candles = candles;
+  tv.candleByTime = new Map(candles.map((c) => [c.time, c]));
+
+  tv.candleSeries.applyOptions({
+    priceFormat: { type: 'price', precision: dec, minMove: asset.pricePrecision }
+  });
+
+  tv.candleSeries.setData(
+    candles.map((c) => ({
+      time: c.time,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close
+    }))
+  );
+
+  tv.volumeSeries.setData(
+    candles.map((c) => ({
+      time: c.time,
+      value: c.volume,
+      color: c.close >= c.open ? 'rgba(22, 199, 132, 0.28)' : 'rgba(234, 57, 67, 0.28)'
+    }))
+  );
+
+  for (const cfg of SMA_CONFIGS) {
+    const smaData = computeSMA(candles, cfg.period);
+    tv.smaByTime[cfg.period] = new Map(smaData.map((pt) => [pt.time, pt.value]));
+    tv.smaSeries[cfg.period].setData(smaData);
+    tv.smaSeries[cfg.period].applyOptions({ visible: Boolean(state.smaOverlays[cfg.period]) });
+  }
+
+  const chartKey = `${asset.symbol}:${state.chartInterval}`;
+  if (state.chartNeedsFit || state.lastChartKey !== chartKey) {
+    state.lastChartKey = chartKey;
+    state.chartNeedsFit = false;
+    applyChartZoomPreset(state.chartZoomPreset || 'ALL');
+  }
+
+  renderChartLegend(null);
+}
+
+function renderActivityTab() {
+  const container = $('activity-body');
+  if (state.portfolio) {
+    $('open-orders-count').textContent = state.portfolio.openOrders.length;
+  }
+
+  if (state.activeSubTab === 'tape') {
+    const trades = state.dossier?.recentTrades || [];
+    if (trades.length === 0) {
+      container.innerHTML = '<div class="muted">No trades executed on this security yet. Submit an order or trigger a 15m tick!</div>';
+      return;
+    }
+    container.innerHTML = `
+      <table>
+        <thead><tr><th>Time</th><th>Price (Δ)</th><th>Qty</th><th>Total (Δ)</th><th>Buyer</th><th>Seller</th></tr></thead>
+        <tbody>
+          ${trades
+            .map(
+              (t) => `
+              <tr>
+                <td class="mono muted">${new Date(t.timestamp).toLocaleTimeString()}</td>
+                <td class="mono ${t.isMakerBuyer ? 'down' : 'up'}">${fmtPrice(t.price, state.dossier.asset)}</td>
+                <td class="mono">${fmtNum(t.quantity, stepDecimals(state.dossier.asset.qtyPrecision))}</td>
+                <td class="mono">${fmtNum(t.quoteQuantity, 2)}</td>
+                <td>${t.buyerId}</td>
+                <td>${t.sellerId}</td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  } else if (state.activeSubTab === 'open-orders') {
+    const orders = state.portfolio?.openOrders || [];
+    if (orders.length === 0) {
+      container.innerHTML = '<div class="muted">No open resting orders for the active student account.</div>';
+      return;
+    }
+    container.innerHTML = `
+      <table>
+        <thead><tr><th>Symbol</th><th>Side</th><th>Price (Δ)</th><th>Remaining</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          ${orders
+            .map(
+              (o) => `
+              <tr>
+                <td><strong>${o.symbol}</strong></td>
+                <td class="${o.side === 'BUY' ? 'up' : 'down'}">${o.side}</td>
+                <td class="mono">${o.price}</td>
+                <td class="mono">${o.remaining} / ${o.quantity}</td>
+                <td><span class="badge">${o.status}</span></td>
+                <td><button class="btn btn-danger btn-sm" data-cancel-order="${o.orderId}" data-cancel-sym="${o.symbol}">Cancel</button></td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+    container.querySelectorAll('[data-cancel-order]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/v3/order?symbol=${btn.dataset.cancelSym}&orderId=${btn.dataset.cancelOrder}`, {
+            method: 'DELETE'
+          });
+          showToast(`Cancelled order #${btn.dataset.cancelOrder}`, 'info');
+          await Promise.all([loadActiveAsset(), loadPortfolio()]);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  } else if (state.activeSubTab === 'my-trades') {
+    const trades = state.portfolio?.recentTrades || [];
+    if (trades.length === 0) {
+      container.innerHTML = '<div class="muted">This student has not executed any trades yet.</div>';
+      return;
+    }
+    container.innerHTML = `
+      <table>
+        <thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Price (Δ)</th><th>Qty</th><th>Total (Δ)</th></tr></thead>
+        <tbody>
+          ${trades
+            .map((t) => {
+              const side = t.buyerId === state.activeAccountId ? 'BUY' : 'SELL';
+              return `
+                <tr>
+                  <td class="mono muted">${new Date(t.timestamp).toLocaleTimeString()}</td>
+                  <td><strong>${t.symbol}</strong></td>
+                  <td class="${side === 'BUY' ? 'up' : 'down'}">${side}</td>
+                  <td class="mono">${t.price}</td>
+                  <td class="mono">${t.quantity}</td>
+                  <td class="mono">${fmtNum(t.quoteQuantity, 2)}</td>
+                </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  } else if (state.activeSubTab === 'feed') {
+    if (state.events.length === 0) {
+      container.innerHTML = '<div class="muted">No market events logged yet.</div>';
+      return;
+    }
+    container.innerHTML = state.events
+      .map(
+        (e) => `
+        <div class="feed-item">
+          <span class="badge">${e.eventType}</span>
+          <div>
+            <div>${e.headline}</div>
+            <div class="small muted">${new Date(e.timestamp).toLocaleTimeString()}</div>
+          </div>
+        </div>`
+      )
+      .join('');
+  }
+}
+
+function syncTicketBounds() {
+  if (!state.dossier) return;
+  const { asset, market } = state.dossier;
+  const dec = stepDecimals(asset.pricePrecision);
+  const minP = (market.currentPrice * 0.95).toFixed(dec);
+  const maxP = (market.currentPrice * 1.05).toFixed(dec);
+  $('band-bounds-hint').textContent = `±5% Band: ${minP}–${maxP}`;
+
+  const priceInput = $('order-price');
+  if (!priceInput.value || priceInput.dataset.symbol !== asset.symbol) {
+    priceInput.value = market.currentPrice.toFixed(dec);
+    priceInput.dataset.symbol = asset.symbol;
+    $('order-qty').value = asset.baseOrderQty;
+  }
+  syncTicketAvailable();
+  recalcTicketTotal();
+}
+
+function syncTicketAvailable() {
+  if (!state.portfolio || !state.dossier) return;
+  const sym = state.dossier.asset.symbol;
+  if (state.orderSide === 'BUY') {
+    $('ticket-available').textContent = `${fmtNum(state.portfolio.cashDelta.available, 2)} Δ`;
+  } else {
+    const h = state.portfolio.holdings.find((x) => x.symbol === sym);
+    $('ticket-available').textContent = `${h ? h.available : 0} ${sym}`;
+  }
+}
+
+function updateTicketButtonText() {
+  const btn = $('btn-submit-order');
+  btn.textContent = `${state.orderSide === 'BUY' ? 'Place Buy' : 'Place Sell'} ${state.activeSymbol} Order`;
+  btn.className = `btn btn-block ${state.orderSide === 'BUY' ? 'btn-buy' : 'btn-sell'}`;
+}
+
+function recalcTicketTotal() {
+  const qty = Number($('order-qty').value || 0);
+  const price =
+    state.orderType === 'MARKET'
+      ? state.dossier?.market?.currentPrice || 0
+      : Number($('order-price').value || 0);
+  $('ticket-total').textContent = `${fmtNum(qty * price, 2)} Δ`;
+}
+
+// ---- Dossiers View ----
+
+function renderDossierCatalog(selectedSymbol = state.activeSymbol) {
+  if (!state.overview) return;
+  const query = ($('dossier-search').value || '').trim().toLowerCase();
+  const cat = $('dossier-category').value;
+
+  const allEntries = [state.overview.fiatCurrency, ...state.overview.markets];
+  const filtered = allEntries.filter((item) => {
+    const matchesCat = cat === 'ALL' || item.category === cat;
+    const matchesQ =
+      !query ||
+      item.symbol.toLowerCase().includes(query) ||
+      item.name.toLowerCase().includes(query) ||
+      (item.backstory || '').toLowerCase().includes(query) ||
+      (item.sector || '').toLowerCase().includes(query);
+    return matchesCat && matchesQ;
+  });
+
+  $('dossier-grid').innerHTML = filtered
+    .map((item) => {
+      const isFiat = Boolean(item.isFiat);
+      const isActive = item.symbol === selectedSymbol ? 'active' : '';
+      const priceText = isFiat ? '1.00 Δ (Fixed)' : `${fmtPrice(item.currentPrice, item)} Δ`;
+      const chg = isFiat
+        ? '<span class="badge badge-band">Constant Peg</span>'
+        : `<span class="${item.changePct >= 0 ? 'up' : 'down'} mono">${item.changePct >= 0 ? '+' : ''}${item.changePct.toFixed(2)}%</span>`;
+
+      return `
+        <div class="dossier-card ${isActive}" data-dossier-sym="${item.symbol}">
+          <div class="watch-top" style="justify-content:space-between;">
+            <div>
+              <strong>${isFiat ? 'Δ' : item.symbol}</strong>
+              <span class="badge">${item.category}</span>
+            </div>
+            ${chg}
+          </div>
+          <div style="font-weight:600;">${item.name}</div>
+          <div class="small muted">${item.tagline}</div>
+          <div class="mono" style="margin-top:auto;">${priceText}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('dossier-grid').querySelectorAll('.dossier-card').forEach((card) => {
+    card.addEventListener('click', () => renderDossierDetail(card.dataset.dossierSym));
+  });
+
+  renderDossierDetail(selectedSymbol);
+}
+
+async function renderDossierDetail(symbol) {
+  const detailEl = $('dossier-detail');
+  if (state.overview && (symbol === state.overview.fiatCurrency.symbol || symbol === 'DLT') && state.overview) {
+    const f = state.overview.fiatCurrency;
+    detailEl.innerHTML = `
+      <h3>Δ — ${f.name}</h3>
+      <span class="badge badge-band">${f.category}</span>
+      <p style="margin-top:10px;"><strong>Constant Valuation:</strong> 1.00 Δ (Exchange Unit of Account)</p>
+      <p>${f.backstory.replace(/\n\n/g, '</p><p>')}</p>
+    `;
+    return;
+  }
+
+  const d = await api(`/api/sim/asset/${encodeURIComponent(symbol)}`);
+  const a = d.asset;
+  const m = d.market;
+  detailEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h3 style="margin:0;">${a.symbol} — ${a.name}</h3>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-ghost btn-sm" id="dossier-export-btn">Export CSV</button>
+        <button class="btn btn-primary btn-sm" id="dossier-trade-btn">Trade ${a.symbol}</button>
+      </div>
+    </div>
+    <div class="small muted" style="margin:4px 0 8px;">${a.category} · ${a.sector} · ${a.marketCapTier}</div>
+    <div class="mono" style="font-size:16px;font-weight:700;margin-bottom:8px;">
+      ${fmtPrice(m.currentPrice, a)} Δ
+      <span class="${m.changePct >= 0 ? 'up' : 'down'} small">(${m.changePct >= 0 ? '+' : ''}${m.changePct.toFixed(2)}%)</span>
+    </div>
+    <div class="small muted"><strong>CEO:</strong> ${a.ceo} · <strong>HQ:</strong> ${a.headquarters} · <strong>Founded:</strong> ${a.foundedYear}</div>
+    <hr style="border-color:var(--border);margin:10px 0;" />
+    <p>${a.backstory.replace(/\n\n/g, '</p><p>')}</p>
+    <p><strong>Revenue Model:</strong> ${a.revenueModel}</p>
+    <p><strong>Key Catalysts:</strong> ${a.keyCatalysts}</p>
+    <p><strong>Key Risks:</strong> ${a.keyRisks}</p>
+    <hr style="border-color:var(--border);margin:10px 0;" />
+    <div><strong>Driven By (Upstream Inputs):</strong></div>
+    <div class="dep-pills">
+      ${d.incomingConnections
+        .map(
+          (e) =>
+            `<span class="dep-pill ${e.weight >= 0 ? 'pos' : 'neg'}" data-jump-dossier="${e.from}" title="${e.rationale}">${e.from} (${e.weight >= 0 ? '+' : ''}${e.weight})</span>`
+        )
+        .join('') || '<span class="small muted">None</span>'}
+    </div>
+    <div style="margin-top:10px;"><strong>Impacts (Downstream Spillovers):</strong></div>
+    <div class="dep-pills">
+      ${d.outgoingConnections
+        .map(
+          (e) =>
+            `<span class="dep-pill ${e.weight >= 0 ? 'pos' : 'neg'}" data-jump-dossier="${e.to}" title="${e.rationale}">${e.to} (${e.weight >= 0 ? '+' : ''}${e.weight})</span>`
+        )
+        .join('') || '<span class="small muted">None</span>'}
+    </div>
+  `;
+
+  $('dossier-trade-btn')?.addEventListener('click', () => {
+    selectSymbol(a.symbol, true);
+  });
+  $('dossier-export-btn')?.addEventListener('click', () => {
+    triggerCsvDownload(
+      `/api/sim/asset/${encodeURIComponent(a.symbol)}/csv?interval=${encodeURIComponent(state.chartInterval)}`,
+      `${a.symbol} (${state.chartInterval})`
+    );
+  });
+  detailEl.querySelectorAll('[data-jump-dossier]').forEach((pill) => {
+    pill.addEventListener('click', () => renderDossierDetail(pill.dataset.jumpDossier));
+  });
+}
+
+// ---- Interconnection Map View ----
+
+function renderInterconnectionMap() {
+  if (!state.graph) return;
+  const svg = $('interconnection-svg');
+  const focus = state.mapFocusSymbol;
+
+  const layers = [0, 1, 2, 3].map((l) => state.graph.nodes.filter((n) => n.layer === l));
+  const layerLabels = [
+    'L0: Crypto & Commodities',
+    'L1: Energy & Silicon',
+    'L2: Cloud & Foundation Models',
+    'L3: Applied AI & Agent Economy'
+  ];
+  const colX = [125, 395, 685, 975];
+  const posBySym = new Map();
+
+  layers.forEach((nodes, lIdx) => {
+    const spacing = 540 / (nodes.length + 1);
+    nodes.forEach((n, idx) => {
+      posBySym.set(n.symbol, { x: colX[lIdx], y: 55 + (idx + 1) * spacing, node: n });
+    });
+  });
+
+  const parts = [];
+  // Layer background headers
+  layerLabels.forEach((label, idx) => {
+    parts.push(
+      `<text x="${colX[idx]}" y="28" text-anchor="middle" fill="#8b95ad" font-size="12" font-weight="700">${label}</text>`
+    );
+  });
+
+  // Edges
+  for (const edge of state.graph.edges) {
+    const a = posBySym.get(edge.from);
+    const b = posBySym.get(edge.to);
+    if (!a || !b) continue;
+    const isConnected = edge.from === focus || edge.to === focus;
+    const opacity = isConnected ? 0.92 : 0.14;
+    const stroke = edge.weight >= 0 ? '#16c784' : '#ea3943';
+    const dash = edge.weight < 0 ? 'stroke-dasharray="5,4"' : '';
+    const strokeWidth = isConnected ? Math.max(1.8, Math.abs(edge.weight) * 4) : 1;
+    const dx = (b.x - a.x) * 0.45;
+    const d = `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`;
+    parts.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${strokeWidth}" ${dash} />`);
+  }
+
+  // Nodes
+  for (const [sym, pos] of posBySym.entries()) {
+    const isFocus = sym === focus;
+    const isNeighbor = state.graph.edges.some(
+      (e) => (e.from === focus && e.to === sym) || (e.to === focus && e.from === sym)
+    );
+    const fill = isFocus ? '#2563eb' : isNeighbor ? '#1e293b' : '#131722';
+    const stroke = isFocus ? '#93c5fd' : isNeighbor ? '#3b82f6' : '#2c354b';
+    const chgColor = pos.node.changePct >= 0 ? '#16c784' : '#ea3943';
+
+    parts.push(`
+      <g class="map-node" data-map-sym="${sym}" style="cursor:pointer;">
+        <rect x="${pos.x - 52}" y="${pos.y - 19}" width="104" height="38" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="${isFocus ? 2.5 : 1.2}" />
+        <text x="${pos.x - 42}" y="${pos.y - 2}" fill="#e6ebf5" font-size="12" font-weight="700">${sym}</text>
+        <text x="${pos.x + 42}" y="${pos.y - 2}" text-anchor="end" fill="${chgColor}" font-size="10" font-family="monospace">${pos.node.changePct >= 0 ? '+' : ''}${pos.node.changePct.toFixed(1)}%</text>
+        <text x="${pos.x}" y="${pos.y + 13}" text-anchor="middle" fill="#8b95ad" font-size="9">${pos.node.name.slice(0, 17)}</text>
+      </g>
+    `);
+  }
+
+  svg.innerHTML = parts.join('');
+  svg.querySelectorAll('.map-node').forEach((g) => {
+    g.addEventListener('click', () => {
+      state.mapFocusSymbol = g.dataset.mapSym;
+      $('map-focus-select').value = state.mapFocusSymbol;
+      renderInterconnectionMap();
+    });
+  });
+
+  // Inspector panel
+  const node = posBySym.get(focus)?.node;
+  const outgoing = state.graph.edges.filter((e) => e.from === focus);
+  const incoming = state.graph.edges.filter((e) => e.to === focus);
+
+  $('map-inspector').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;">${focus} — ${node?.name || ''}</h3>
+      <button class="btn btn-primary btn-sm" id="map-trade-focus">Trade ${focus}</button>
+    </div>
+    <p class="small muted">${node?.sector || ''} · Current: ${node?.currentPrice || '—'} Δ</p>
+    <h4>If ${focus} Moves +4.0%, Predicted 1st-Hop Ripples:</h4>
+    <table>
+      <thead><tr><th>Target</th><th>Weight</th><th>Predicted</th><th>Mechanism</th></tr></thead>
+      <tbody>
+        ${outgoing
+          .map((e) => {
+            const pred = (4 * e.weight).toFixed(2);
+            return `<tr>
+              <td><strong data-map-jump="${e.to}" style="cursor:pointer;color:#93c5fd;">${e.to}</strong></td>
+              <td class="mono">${e.weight >= 0 ? '+' : ''}${e.weight}</td>
+              <td class="mono ${Number(pred) >= 0 ? 'up' : 'down'}">${Number(pred) >= 0 ? '+' : ''}${pred}%</td>
+              <td class="small">${e.rationale}</td>
+            </tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>
+    <h4 style="margin-top:12px;">Upstream Drivers Affecting ${focus}:</h4>
+    <table>
+      <thead><tr><th>Source</th><th>Weight</th><th>Mechanism</th></tr></thead>
+      <tbody>
+        ${incoming
+          .map(
+            (e) => `<tr>
+              <td><strong data-map-jump="${e.from}" style="cursor:pointer;color:#93c5fd;">${e.from}</strong></td>
+              <td class="mono">${e.weight >= 0 ? '+' : ''}${e.weight}</td>
+              <td class="small">${e.rationale}</td>
+            </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+  `;
+
+  $('map-trade-focus')?.addEventListener('click', () => selectSymbol(focus, true));
+  $('map-inspector').querySelectorAll('[data-map-jump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.mapFocusSymbol = el.dataset.mapJump;
+      $('map-focus-select').value = state.mapFocusSymbol;
+      renderInterconnectionMap();
+    });
+  });
+}
+
+// ---- Portfolio & Leaderboard View ----
+
+function renderPortfolioView() {
+  if (!state.portfolio) return;
+  const p = state.portfolio;
+  $('port-student-name').textContent = `${p.account.displayName} (${p.account.id})`;
+  const pnlSign = p.pnlDelta >= 0 ? '+' : '';
+  const badge = $('port-pnl-badge');
+  badge.textContent = `${pnlSign}${p.pnlPct.toFixed(2)}%`;
+  badge.className = `badge ${p.pnlDelta >= 0 ? 'up' : 'down'}`;
+
+  $('port-kpis').innerHTML = `
+    <div class="kpi-card">
+      <div class="stat-label">Net Asset Value</div>
+      <div class="stat-value">${fmtNum(p.netAssetValueDelta, 2)} Δ</div>
+    </div>
+    <div class="kpi-card">
+      <div class="stat-label">Cash (Δ Avail / Locked)</div>
+      <div class="stat-value">${fmtNum(p.cashDelta.available, 2)} / ${fmtNum(p.cashDelta.locked, 2)}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="stat-label">Equities &amp; Bonds (Δ)</div>
+      <div class="stat-value">${fmtNum(p.holdingsValueDelta, 2)} / ${fmtNum(p.bondsValueDelta || 0, 2)}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="stat-label">Total P&amp;L vs 100k Δ</div>
+      <div class="stat-value ${p.pnlDelta >= 0 ? 'up' : 'down'}">${pnlSign}${fmtNum(p.pnlDelta, 2)} Δ</div>
+    </div>
+  `;
+
+  const bondHoldingsHtml =
+    (p.bonds || []).filter((b) => b.status === 'ACTIVE').length > 0
+      ? `<h4 class="section-subhead" style="margin-top:14px;">Active Delta Treasury Bonds</h4>
+         <table>
+           <thead><tr><th>Bond ID</th><th>Series</th><th>Principal (Δ)</th><th>Coupon</th><th>Accrued</th><th>MTM Value (Δ)</th></tr></thead>
+           <tbody>
+             ${p.bonds
+               .filter((b) => b.status === 'ACTIVE')
+               .map(
+                 (b) => `<tr>
+                   <td class="mono small">${b.bondId}</td>
+                   <td><strong>${b.seriesCode}</strong></td>
+                   <td class="mono">${fmtNum(b.principalDelta, 2)}</td>
+                   <td class="mono">${b.annualRatePct.toFixed(2)}%</td>
+                   <td class="mono up">+${fmtNum(b.accruedInterestDelta, 2)}</td>
+                   <td class="mono"><strong>${fmtNum(b.marketValueDelta, 2)}</strong></td>
+                 </tr>`
+               )
+               .join('')}
+           </tbody>
+         </table>`
+      : '';
+
+  $('port-holdings-table').innerHTML =
+    (p.holdings.length === 0
+      ? '<div class="muted" style="padding:12px;">No security holdings yet. Execute trades in the Trade Terminal!</div>'
+      : `<table>
+          <thead><tr><th>Ticker</th><th>Security</th><th>Qty (Avail/Locked)</th><th>Price (Δ)</th><th>Value (Δ)</th></tr></thead>
+          <tbody>
+            ${p.holdings
+              .map(
+                (h) => `<tr>
+                  <td><strong data-jump="${h.symbol}" style="cursor:pointer;color:#93c5fd;">${h.symbol}</strong></td>
+                  <td>${h.name}</td>
+                  <td class="mono">${h.available} / ${h.locked}</td>
+                  <td class="mono">${h.currentPrice}</td>
+                  <td class="mono"><strong>${fmtNum(h.marketValueDelta, 2)}</strong></td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>`) + bondHoldingsHtml;
+
+  $('port-holdings-table').querySelectorAll('[data-jump]').forEach((el) => {
+    el.addEventListener('click', () => selectSymbol(el.dataset.jump, true));
+  });
+
+  $('leaderboard-table').innerHTML = `
+    <table>
+      <thead><tr><th>#</th><th>Student</th><th>NAV (Δ)</th><th>P&amp;L %</th><th>Cash Δ</th><th>Top Asset</th><th>Trades</th></tr></thead>
+      <tbody>
+        ${state.leaderboard
+          .map(
+            (r) => `<tr>
+              <td class="mono"><strong>${r.rank}</strong></td>
+              <td>${r.displayName} <span class="muted small">(${r.id})</span></td>
+              <td class="mono"><strong>${fmtNum(r.netAssetValueDelta, 2)}</strong></td>
+              <td class="mono ${r.pnlPct >= 0 ? 'up' : 'down'}">${r.pnlPct >= 0 ? '+' : ''}${r.pnlPct.toFixed(2)}%</td>
+              <td class="mono">${fmtNum(r.cashDelta, 2)}</td>
+              <td>${r.topHolding || '—'}</td>
+              <td class="mono">${r.tradesCount}</td>
+            </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+// ---- Teacher Control Panel ----
+
+function renderTeacherView() {
+  $('scenarios-grid').innerHTML = state.scenarios
+    .map(
+      (s) => `
+      <div class="scenario-card">
+        <div>
+          <span class="badge badge-sector">${s.lessonTopic}</span>
+          <h4 style="margin:6px 0 4px;">${s.title}</h4>
+          <p class="small muted" style="margin:0;">${s.summary}</p>
+        </div>
+        <button class="btn btn-primary btn-sm" data-scenario-id="${s.id}">Broadcast News &amp; Trigger Shock</button>
+      </div>
+    `
+    )
+    .join('');
+
+  $('scenarios-grid').querySelectorAll('[data-scenario-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        const res = await api(`/api/sim/teacher/scenarios/${encodeURIComponent(btn.dataset.scenarioId)}`, {
+          method: 'POST'
+        });
+        showToast(
+          `Scenario "${res.scenario.title}" triggered (${res.spillovers.length} contagion ripples)!`,
+          'news'
+        );
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  if (state.schedule) {
+    document.querySelectorAll('[data-speed]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.speed) === state.schedule.speedMultiplier);
+    });
+    $('btn-toggle-pause').textContent = state.schedule.paused ? 'Resume Schedule' : 'Pause';
+
+    const now = Date.now();
+    $('schedule-table-wrap').innerHTML = `
+      <table>
+        <thead><tr><th>Slot</th><th>Security</th><th>Next 15m Tick</th><th>Ticks Run</th><th>Last Processed</th><th>Action</th></tr></thead>
+        <tbody>
+          ${state.schedule.slots
+            .map(
+              (s) => `<tr>
+                <td class="mono">#${s.slotIndex + 1}</td>
+                <td><strong>${s.symbol}</strong></td>
+                <td class="mono">${fmtCountdown(Math.max(0, s.nextTickAt - now))}</td>
+                <td class="mono">${s.tickCount}</td>
+                <td class="small muted">${s.lastTickAt ? new Date(s.lastTickAt).toLocaleTimeString() : 'Pending'}</td>
+                <td><button class="btn btn-ghost btn-sm" data-tick-sym="${s.symbol}">Tick Now</button></td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+
+    $('schedule-table-wrap').querySelectorAll('[data-tick-sym]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/sim/teacher/tick', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbol: btn.dataset.tickSym })
+          });
+          showToast(
+            `Tick ${res.symbol}: Filled ${res.executedOrder.side} @ ${res.executedOrder.price} -> Replaced @ ${res.replacementOrder.price} Δ`,
+            'info'
+          );
+          await refreshAll();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+  }
+}
+
+// ---- Treasury Bonds & Central Bank Views ----
+
+function renderBondsView() {
+  const cb = state.centralBank;
+  const offerings = state.bondOfferings || [];
+  if (cb) {
+    const yc = cb.yieldCurve || {};
+    $('bonds-macro-strip').innerHTML = `
+      <div class="kpi-card">
+        <div class="stat-label">CB Policy Rate</div>
+        <div class="stat-value" style="color:var(--amber)">${Number(cb.policyRate).toFixed(2)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">Taylor Rule Benchmark</div>
+        <div class="stat-value">${Number(cb.taylorRule ?? 4.5).toFixed(2)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">CPI Inflation</div>
+        <div class="stat-value">${Number(cb.inflationCpi ?? 3.4).toFixed(2)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">2Y / 10Y Treasury</div>
+        <div class="stat-value">${Number(yc['2Y'] ?? 4.55).toFixed(2)}% / ${Number(yc['10Y'] ?? 4.4).toFixed(2)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">Real GDP / Unemp</div>
+        <div class="stat-value">${Number(cb.gdpGrowth ?? 2.3).toFixed(2)}% / ${Number(cb.unemploymentRate ?? 4.1).toFixed(2)}%</div>
+      </div>
+    `;
+  }
+
+  $('bond-offerings-grid').innerHTML = offerings
+    .map((o) => {
+      const active = o.seriesCode === state.selectedBondSeries ? 'active' : '';
+      return `
+        <div class="bond-card ${active}" data-bond-series="${o.seriesCode}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${o.seriesCode}</strong>
+            <span class="badge">${o.tenorLabel} · ${o.durationYears}y dur</span>
+          </div>
+          <div class="small muted">${o.seriesName}</div>
+          <div class="bond-card-apy">${o.annualRatePct.toFixed(2)}% APY</div>
+          <div class="small muted">${o.spreadVsPolicyBps >= 0 ? '+' : ''}${o.spreadVsPolicyBps} bps vs Policy Rate</div>
+          <div class="small muted" style="margin-top:6px;">${o.description}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  $('bond-offerings-grid').querySelectorAll('[data-bond-series]').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.selectedBondSeries = card.dataset.bondSeries;
+      $('bond-series-select').value = state.selectedBondSeries;
+      renderBondsView();
+    });
+  });
+
+  const sel = $('bond-series-select');
+  sel.innerHTML = offerings
+    .map((o) => `<option value="${o.seriesCode}">${o.seriesCode} — ${o.seriesName} (${o.annualRatePct.toFixed(2)}% APY)</option>`)
+    .join('');
+  if (offerings.some((o) => o.seriesCode === state.selectedBondSeries)) {
+    sel.value = state.selectedBondSeries;
+  } else if (offerings[0]) {
+    state.selectedBondSeries = offerings[0].seriesCode;
+    sel.value = state.selectedBondSeries;
+  }
+
+  if (state.portfolio) {
+    $('bond-cash-avail').textContent = `${fmtNum(state.portfolio.cashDelta.available, 2)} Δ`;
+  }
+  updateBondPayoutPreview();
+
+  const bonds = state.portfolio?.bonds || [];
+  $('my-bonds-count').textContent = bonds.filter((b) => b.status === 'ACTIVE').length;
+  $('my-bonds-table').innerHTML =
+    bonds.length === 0
+      ? '<div class="muted" style="padding:14px;">No Delta Treasury Bonds purchased yet. Select a series above to invest Δ!</div>'
+      : `<table>
+          <thead>
+            <tr>
+              <th>Bond ID</th>
+              <th>Series</th>
+              <th>Principal (Δ)</th>
+              <th>Locked APY</th>
+              <th>Current Mkt Yield</th>
+              <th>Accrued Interest</th>
+              <th>MTM Value (Δ)</th>
+              <th>Status / Progress</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bonds
+              .map((b) => {
+                const pct = Math.round((b.progress || 0) * 100);
+                const statusBadge = b.status === 'ACTIVE' ? (b.matured ? 'MATURED_READY' : `ACTIVE (${pct}%)`) : b.status;
+                const actionBtn =
+                  b.status === 'ACTIVE'
+                    ? `<button class="btn btn-sm ${b.matured ? 'btn-buy' : 'btn-ghost'}" data-redeem-bond="${b.bondId}">${b.matured ? 'Collect Maturity' : 'Redeem Early'}</button>`
+                    : `<span class="small muted">Settled ${fmtNum(b.settlementDelta, 2)} Δ</span>`;
+                return `
+                  <tr>
+                    <td class="mono small">${b.bondId}</td>
+                    <td><strong>${b.seriesCode}</strong></td>
+                    <td class="mono">${fmtNum(b.principalDelta, 2)}</td>
+                    <td class="mono" style="color:var(--amber)">${b.annualRatePct.toFixed(2)}%</td>
+                    <td class="mono">${Number(b.currentMarketRatePct ?? b.annualRatePct).toFixed(2)}%</td>
+                    <td class="mono up">+${fmtNum(b.accruedInterestDelta, 2)} Δ</td>
+                    <td class="mono"><strong>${fmtNum(b.marketValueDelta, 2)} Δ</strong></td>
+                    <td class="mono small">${statusBadge}</td>
+                    <td>${actionBtn}</td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>`;
+
+  $('my-bonds-table').querySelectorAll('[data-redeem-bond]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        const res = await api('/api/sim/bonds/redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bondId: btn.dataset.redeemBond })
+        });
+        showToast(`Settled ${res.bond.seriesCode} for ${fmtNum(res.settlementDelta, 2)} Δ (incl. ${fmtNum(res.paidInterestDelta, 2)} Δ interest)!`, 'success');
+        await Promise.all([loadPortfolio(), loadEvents()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function updateBondPayoutPreview() {
+  const offering = (state.bondOfferings || []).find((o) => o.seriesCode === state.selectedBondSeries);
+  const principal = Number($('bond-principal-input')?.value || 0);
+  if (!offering) return;
+  $('bond-ticket-rate-badge').textContent = `${offering.annualRatePct.toFixed(2)}% APY`;
+  const termInterest = principal > 0 ? principal * (offering.annualRatePct / 100) * offering.tenorYears : 0;
+  const maturityTotal = principal + termInterest;
+  $('bond-payout-preview').innerHTML = `
+    <div class="summary-line"><span>Locked Coupon Rate</span><strong style="color:var(--amber)">${offering.annualRatePct.toFixed(2)}% APY</strong></div>
+    <div class="summary-line"><span>Maturity Interest (${offering.tenorLabel})</span><strong class="up">+${fmtNum(termInterest, 2)} Δ</strong></div>
+    <div class="summary-line"><span>Total Payout at Maturity</span><strong>${fmtNum(maturityTotal, 2)} Δ</strong></div>
+  `;
+}
+
+function renderCentralBankView() {
+  const cb = state.centralBank;
+  const deltaCbUrl = cb?.deltaCbUrl || 'http://127.0.0.1:8090';
+  $('btn-cb-open-standalone').href = deltaCbUrl;
+
+  const iframePanel = $('cb-iframe-panel');
+  const nativePanel = $('cb-native-panel');
+  iframePanel.classList.toggle('hidden', state.cbUseNative);
+  nativePanel.classList.toggle('hidden', !state.cbUseNative);
+  $('btn-cb-toggle-mode').textContent = state.cbUseNative ? 'Switch to Full Tabler Dashboard' : 'Switch to Native Quick Desk';
+
+  if (!state.cbUseNative) {
+    const iframe = $('cb-dashboard-iframe');
+    const desiredSrc = `${deltaCbUrl}/?embed=1`;
+    if (iframe.src !== desiredSrc) {
+      iframe.src = desiredSrc;
+    }
+    return;
+  }
+
+  if (!cb) return;
+  const yc = cb.yieldCurve || {};
+  $('cb-native-status').textContent = `Policy: ${Number(cb.policyRate).toFixed(2)}% · Rev #${cb.revision || 1}`;
+  $('cb-native-body').innerHTML = `
+    <div class="bonds-macro-strip">
+      <div class="kpi-card"><div class="stat-label">Policy Rate</div><div class="stat-value" style="color:var(--amber)">${Number(cb.policyRate).toFixed(2)}%</div></div>
+      <div class="kpi-card"><div class="stat-label">Taylor Rule</div><div class="stat-value">${Number(cb.taylorRule ?? 4.5).toFixed(2)}%</div></div>
+      <div class="kpi-card"><div class="stat-label">CPI Inflation</div><div class="stat-value">${Number(cb.inflationCpi ?? 3.4).toFixed(2)}%</div></div>
+      <div class="kpi-card"><div class="stat-label">Real GDP</div><div class="stat-value">${Number(cb.gdpGrowth ?? 2.3).toFixed(2)}%</div></div>
+      <div class="kpi-card"><div class="stat-label">Unemployment</div><div class="stat-value">${Number(cb.unemploymentRate ?? 4.1).toFixed(2)}%</div></div>
+      <div class="kpi-card"><div class="stat-label">2Y / 10Y Yields</div><div class="stat-value">${Number(yc['2Y'] ?? 4.55).toFixed(2)}% / ${Number(yc['10Y'] ?? 4.4).toFixed(2)}%</div></div>
+    </div>
+    <div class="inline-form" style="margin-top:12px;">
+      <input type="number" id="cb-native-target-rate" step="0.25" min="0" max="20" value="${Number(cb.policyRate).toFixed(2)}" />
+      <input type="text" id="cb-native-statement" placeholder="Policy rationale..." style="min-width:260px;" />
+      <button type="button" class="btn btn-primary btn-sm" id="cb-native-enact">Set Delta Policy Rate &amp; Update Bonds</button>
+    </div>
+  `;
+
+  $('cb-native-enact')?.addEventListener('click', async () => {
+    try {
+      const targetRate = Number($('cb-native-target-rate').value);
+      const statement = $('cb-native-statement').value;
+      const res = await api('/api/sim/central-bank/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rate-decision', payload: { targetRate, statement, forceMpc: true } })
+      });
+      showToast(`Central Bank rate set to ${Number(res.localPolicy.policyRate).toFixed(2)}%! Bond rates updated.`, 'success');
+      await loadCentralBankAndBonds(false);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+// ---- Actions & Event Listeners ----
+
+function switchView(viewName) {
+  state.activeView = viewName;
+  document.querySelectorAll('.nav-tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.view === viewName);
+  });
+  document.querySelectorAll('.view').forEach((v) => {
+    v.classList.toggle('active', v.id === `view-${viewName}`);
+  });
+
+  if (viewName === 'trade') {
+    renderChart();
+    const c = $('tv-chart-container');
+    if (tv.chart && c && c.clientWidth > 50) tv.chart.resize(c.clientWidth, c.clientHeight || 335);
+  }
+  if (viewName === 'bonds') {
+    Promise.all([loadCentralBankAndBonds(true), loadPortfolio()]);
+  }
+  if (viewName === 'central-bank') {
+    loadCentralBankAndBonds(true);
+  }
+  if (viewName === 'dossiers') renderDossierCatalog(state.activeSymbol);
+  if (viewName === 'interconnections') renderInterconnectionMap();
+  if (viewName === 'portfolio') Promise.all([loadPortfolio(), loadLeaderboard()]);
+  if (viewName === 'teacher') loadTeacherData();
+}
+
+async function selectSymbol(symbol, jumpToTrade = false) {
+  state.activeSymbol = symbol;
+  state.mapFocusSymbol = symbol;
+  state.chartNeedsFit = true;
+  $('order-price').dataset.symbol = '';
+  if (jumpToTrade && state.activeView !== 'trade') {
+    switchView('trade');
+  }
+  renderWatchlist();
+  await loadActiveAsset();
+}
+
+async function refreshAll() {
+  await Promise.all([
+    loadOverview(),
+    loadActiveAsset(),
+    loadPortfolio(),
+    loadEvents(),
+    loadLeaderboard(),
+    loadTeacherData(),
+    loadCentralBankAndBonds(false)
+  ]);
+}
+
+function connectSSE() {
+  const statusEl = $('sse-status');
+  const labelEl = statusEl.querySelector('.sse-label');
+  const es = new EventSource('/api/sim/stream');
+
+  es.addEventListener('connected', (ev) => {
+    try {
+      const info = JSON.parse(ev.data);
+      if (info.uiVersion && info.uiVersion !== UI_VERSION) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    statusEl.classList.add('connected');
+    labelEl.textContent = 'LIVE';
+  });
+
+  const handleUpdate = async () => {
+    await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
+    if (state.activeView === 'teacher') await loadTeacherData();
+    if (state.activeView === 'portfolio') await loadLeaderboard();
+  };
+
+  es.addEventListener('trade', handleUpdate);
+  es.addEventListener('book', handleUpdate);
+  es.addEventListener('tick', async (ev) => {
+    const data = JSON.parse(ev.data);
+    $('latest-headline').textContent = data.headline;
+    await handleUpdate();
+  });
+  es.addEventListener('news', async (ev) => {
+    const data = JSON.parse(ev.data);
+    $('latest-headline').textContent = data.headline;
+    showToast(data.headline, 'news');
+    await handleUpdate();
+  });
+  es.addEventListener('contagion', async (ev) => {
+    const data = JSON.parse(ev.data);
+    await handleUpdate();
+  });
+  es.addEventListener('central_bank', async (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.event?.headline) {
+      $('latest-headline').textContent = data.event.headline;
+      showToast(data.event.headline, 'news');
+    }
+    await Promise.all([loadCentralBankAndBonds(false), loadPortfolio(), loadEvents()]);
+  });
+  es.addEventListener('bonds', async () => {
+    await Promise.all([loadCentralBankAndBonds(false), loadPortfolio()]);
+  });
+  es.addEventListener('reset', async () => {
+    showToast('Exchange simulation reset to initial state.', 'info');
+    await refreshAll();
+  });
+
+  es.onerror = () => {
+    statusEl.classList.remove('connected');
+    labelEl.textContent = 'Reconnecting...';
+  };
+}
+
+function triggerCsvDownload(url, label) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  showToast(`Exporting ${label} pricing data (.csv) for Google Sheets`, 'info');
+}
+
+function bindEvents() {
+  document.querySelectorAll('.nav-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
+  });
+
+  $('account-select').addEventListener('change', async (e) => {
+    state.activeAccountId = e.target.value;
+    await loadPortfolio();
+    renderActivityTab();
+  });
+
+  $('watchlist-search').addEventListener('input', renderWatchlist);
+  $('watchlist-sector').addEventListener('change', renderWatchlist);
+
+  $('dossier-search').addEventListener('input', () => renderDossierCatalog(state.activeSymbol));
+  $('dossier-category').addEventListener('change', () => renderDossierCatalog(state.activeSymbol));
+
+  $('map-focus-select').addEventListener('change', (e) => {
+    state.mapFocusSymbol = e.target.value;
+    renderInterconnectionMap();
+  });
+
+  $('btn-open-dossier').addEventListener('click', () => {
+    switchView('dossiers');
+    renderDossierCatalog(state.activeSymbol);
+  });
+
+  $('btn-open-map').addEventListener('click', () => {
+    state.mapFocusSymbol = state.activeSymbol;
+    $('map-focus-select').value = state.activeSymbol;
+    switchView('interconnections');
+  });
+
+  document.querySelectorAll('.chart-intervals .btn-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.chartInterval = btn.dataset.interval;
+      state.chartNeedsFit = true;
+      document.querySelectorAll('.chart-intervals .btn-chip').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderChart();
+    });
+  });
+
+  document.querySelectorAll('.chart-ranges .btn-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyChartZoomPreset(btn.dataset.range);
+    });
+  });
+
+  $('btn-zoom-in')?.addEventListener('click', () => zoomChartBy(0.7));
+  $('btn-zoom-out')?.addEventListener('click', () => zoomChartBy(1.4));
+  $('btn-zoom-fit')?.addEventListener('click', () => applyChartZoomPreset('ALL'));
+  $('btn-export-csv')?.addEventListener('click', () => {
+    triggerCsvDownload(
+      `/api/sim/asset/${encodeURIComponent(state.activeSymbol)}/csv?interval=${encodeURIComponent(state.chartInterval)}`,
+      `${state.activeSymbol} (${state.chartInterval})`
+    );
+  });
+  $('btn-export-all-csv')?.addEventListener('click', () => {
+    triggerCsvDownload(
+      `/api/sim/export/all.csv?interval=${encodeURIComponent(state.chartInterval)}`,
+      `All 24 Assets (${state.chartInterval})`
+    );
+  });
+
+  document.querySelectorAll('.sma-toggles .sma-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const period = Number(btn.dataset.sma);
+      state.smaOverlays[period] = !state.smaOverlays[period];
+      btn.classList.toggle('active', state.smaOverlays[period]);
+      if (tv.smaSeries[period]) {
+        tv.smaSeries[period].applyOptions({ visible: Boolean(state.smaOverlays[period]) });
+      }
+      renderChartLegend(null);
+    });
+  });
+
+  document.querySelectorAll('.sub-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      state.activeSubTab = tab.dataset.subtab;
+      document.querySelectorAll('.sub-tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      renderActivityTab();
+    });
+  });
+
+  document.querySelectorAll('.side-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.orderSide = btn.dataset.side;
+      document.querySelectorAll('.side-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      updateTicketButtonText();
+      syncTicketAvailable();
+    });
+  });
+
+  document.querySelectorAll('.type-toggle .btn-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.orderType = btn.dataset.type;
+      document.querySelectorAll('.type-toggle .btn-chip').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      $('price-input-group').classList.toggle('hidden', state.orderType === 'MARKET');
+      $('order-price').required = state.orderType === 'LIMIT';
+      recalcTicketTotal();
+    });
+  });
+
+  document.querySelectorAll('.quick-pcts .btn-mini').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.dossier) return;
+      const pct = Number(btn.dataset.pct);
+      const dec = stepDecimals(state.dossier.asset.pricePrecision);
+      const val = (state.dossier.market.currentPrice * (1 + pct / 100)).toFixed(dec);
+      $('order-price').value = val;
+      recalcTicketTotal();
+    });
+  });
+
+  $('order-price').addEventListener('input', recalcTicketTotal);
+  $('order-qty').addEventListener('input', recalcTicketTotal);
+
+  $('order-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        symbol: state.activeSymbol,
+        side: state.orderSide,
+        type: state.orderType,
+        quantity: Number($('order-qty').value),
+        price: state.orderType === 'LIMIT' ? Number($('order-price').value) : undefined
+      };
+      const res = await api('/api/v3/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const fillMsg =
+        res.fills && res.fills.length > 0
+          ? `Executed ${res.executedQty} ${state.activeSymbol} (${res.simMeta.spillovers.length} ripple moves)`
+          : `Placed resting ${res.side} limit order @ ${res.price} Δ`;
+      showToast(fillMsg, 'success');
+      await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Student Modal
+  $('btn-new-student').addEventListener('click', () => $('student-modal').classList.remove('hidden'));
+  $('btn-close-modal').addEventListener('click', () => $('student-modal').classList.add('hidden'));
+  $('modal-student-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const created = await api('/api/sim/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: $('modal-stu-id').value,
+          displayName: $('modal-stu-name').value
+        })
+      });
+      state.activeAccountId = created.account.id;
+      await loadAccounts();
+      await loadPortfolio();
+      $('student-modal').classList.add('hidden');
+      $('modal-student-form').reset();
+      showToast(`Registered ${created.account.displayName} with 100,000 Δ!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Teacher Controls
+  document.querySelectorAll('[data-speed]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.schedule = await api('/api/sim/teacher/speed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speedMultiplier: Number(btn.dataset.speed) })
+      });
+      renderTeacherView();
+      await loadOverview();
+      showToast(`Schedule speed set to ${btn.dataset.speed}x`, 'info');
+    });
+  });
+
+  $('btn-toggle-pause').addEventListener('click', async () => {
+    const nextPaused = !(state.schedule?.paused);
+    state.schedule = await api('/api/sim/teacher/speed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused: nextPaused })
+    });
+    renderTeacherView();
+  });
+
+  $('btn-tick-next').addEventListener('click', async () => {
+    const res = await api('/api/sim/teacher/tick', { method: 'POST', body: '{}' });
+    showToast(
+      `Next tick ${res.symbol}: ${res.executedOrder.side} @ ${res.executedOrder.price} -> replaced @ ${res.replacementOrder.price} Δ`,
+      'info'
+    );
+    await refreshAll();
+  });
+
+  $('teacher-add-student-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const created = await api('/api/sim/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: $('new-stu-id').value,
+          displayName: $('new-stu-name').value
+        })
+      });
+      await loadAccounts();
+      await loadLeaderboard();
+      e.target.reset();
+      showToast(`Created ${created.account.displayName} (100,000 Δ)`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btn-reset-exchange').addEventListener('click', async () => {
+    await api('/api/sim/teacher/reset', { method: 'POST' });
+    showToast('Exchange reset to initial +/-5% order books!', 'info');
+    await refreshAll();
+  });
+
+  // Treasury Bonds & Central Bank View Listeners
+  $('bond-series-select')?.addEventListener('change', (e) => {
+    state.selectedBondSeries = e.target.value;
+    renderBondsView();
+  });
+  $('bond-principal-input')?.addEventListener('input', updateBondPayoutPreview);
+  document.querySelectorAll('.bond-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('bond-principal-input').value = btn.dataset.amount;
+      updateBondPayoutPreview();
+    });
+  });
+  $('bond-buy-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/sim/bonds/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesCode: $('bond-series-select').value,
+          principalDelta: Number($('bond-principal-input').value)
+        })
+      });
+      showToast(`Purchased ${fmtNum(res.bond.principalDelta, 2)} Δ of ${res.bond.seriesCode} @ ${res.bond.annualRatePct.toFixed(2)}% APY!`, 'success');
+      await Promise.all([loadPortfolio(), loadEvents()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+  $('btn-bonds-sync')?.addEventListener('click', async () => {
+    await api('/api/sim/central-bank/sync', { method: 'POST', body: '{}' });
+    await loadCentralBankAndBonds(false);
+    showToast('Synchronized Treasury Bond yields with Central Bank of Delta.', 'info');
+  });
+  $('btn-bonds-fastforward')?.addEventListener('click', async () => {
+    const res = await api('/api/sim/bonds/settle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountId: state.activeAccountId, advanceMs: 15 * 60 * 1000 })
+    });
+    showToast(`Fast-forwarded bonds +15m (${res.settledCount} matured & settled).`, 'info');
+    await Promise.all([loadPortfolio(), loadEvents()]);
+  });
+  $('btn-cb-toggle-mode')?.addEventListener('click', () => {
+    state.cbUseNative = !state.cbUseNative;
+    renderCentralBankView();
+  });
+
+  window.addEventListener('resize', () => {
+    if (state.activeView === 'trade') renderChart();
+  });
+}
+
+// 1-second countdown refresh
+setInterval(() => {
+  if (state.activeView === 'trade') {
+    renderWatchlist();
+    if (state.dossier?.market?.nextTickAt) {
+      $('active-countdown').textContent = fmtCountdown(Math.max(0, state.dossier.market.nextTickAt - Date.now()));
+    }
+  } else if (state.activeView === 'teacher' && state.schedule) {
+    renderTeacherView();
+  }
+}, 1000);
+
+async function init() {
+  bindEvents();
+  await loadAccounts();
+  await Promise.all([
+    loadOverview(),
+    loadActiveAsset(),
+    loadPortfolio(),
+    loadEvents(),
+    loadInterconnections(),
+    loadLeaderboard(),
+    loadTeacherData(),
+    loadCentralBankAndBonds(false)
+  ]);
+  connectSSE();
+}
+
+init().catch((err) => {
+  console.error(err);
+  showToast(`Initialization failed: ${err.message}`, 'error');
+});

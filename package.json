@@ -1,0 +1,19 @@
+{
+  "name": "0xnet-opex-ai-exchange",
+  "version": "1.0.0",
+  "description": "0xNet AI Securities Exchange Simulator built on OPEX architecture for finance students",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "generate-opex": "node scripts/generate-opex-config.mjs",
+    "sim-bot": "node simulator/bot.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "lightweight-charts": "^4.2.3"
+  }
+}

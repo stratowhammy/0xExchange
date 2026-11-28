@@ -1,0 +1,112 @@
+{
+  "description": "Directed weighted interconnection graph across all 24 tradable securities on the 0xNet AI Exchange.",
+  "edges": [
+    { "from": "NRG", "to": "SMRN", "weight": 0.75, "relationship": "substitute_demand", "rationale": "When grid power gets pricey, data centers sign long-term nuclear power deals with Solis." },
+    { "from": "NRG", "to": "GRDX", "weight": 0.60, "relationship": "volatility_tailwind", "rationale": "Price swings in electricity let GridPulse's smart batteries buy low and sell higher." },
+    { "from": "NRG", "to": "PHOT", "weight": 0.55, "relationship": "efficiency_catalyst", "rationale": "High electric bills push data centers to buy Photonix's energy-saving light chips." },
+    { "from": "NRG", "to": "QBIT", "weight": 0.45, "relationship": "efficiency_catalyst", "rationale": "Costly electricity drives companies to shrink AI models with QuantaEdge to save power." },
+    { "from": "NRG", "to": "CRYO", "weight": 0.40, "relationship": "efficiency_catalyst", "rationale": "Expensive power pushes data centers to switch to CryoCore liquid cooling to waste less energy." },
+    { "from": "NRG", "to": "CMP", "weight": 0.50, "relationship": "input_cost", "rationale": "Electricity is a huge part of running AI servers, so costlier power pushes Compute Futures up." },
+    { "from": "NRG", "to": "MGLM", "weight": -0.65, "relationship": "margin_squeeze", "rationale": "Higher electric bills eat directly into Megalith's data-center profits." },
+    { "from": "NRG", "to": "HELI", "weight": -0.45, "relationship": "margin_squeeze", "rationale": "Higher electricity costs cut into Helios Cloud's profit margins." },
+    { "from": "NRG", "to": "OHM", "weight": -0.30, "relationship": "mining_cost", "rationale": "Spiking electric bills squeeze Ohm miners, who may sell coins to pay power costs." },
+
+    { "from": "CMP", "to": "VRTX", "weight": 0.75, "relationship": "demand_pull", "rationale": "Expensive Compute Futures mean server space is scarce, driving bigger chip orders at Vortex." },
+    { "from": "CMP", "to": "MGLM", "weight": 0.65, "relationship": "revenue_tailwind", "rationale": "Higher computing prices let Megalith charge more rent for its AI server rooms." },
+    { "from": "CMP", "to": "MESH", "weight": 0.70, "relationship": "scarcity_spillover", "rationale": "When big clouds get too expensive, startups move over to TensorMesh's cheaper shared GPUs." },
+    { "from": "CMP", "to": "QBIT", "weight": 0.55, "relationship": "efficiency_catalyst", "rationale": "Costly server time pushes companies to buy QuantaEdge to shrink models and use fewer chips." },
+    { "from": "CMP", "to": "ASTR", "weight": 0.50, "relationship": "demand_pull", "rationale": "Compute shortages push chipmakers to book extra manufacturing space at Aether Foundry." },
+    { "from": "CMP", "to": "OMNI", "weight": -0.50, "relationship": "input_cost", "rationale": "OmniMind spends heavily on servers, so higher Compute Futures squeeze its profits." },
+    { "from": "CMP", "to": "BIOL", "weight": -0.45, "relationship": "input_cost", "rationale": "Expensive server time makes BioLoom's virtual drug simulations cost more to run." },
+    { "from": "CMP", "to": "SYNT", "weight": -0.40, "relationship": "input_cost", "rationale": "Higher computing costs eat into SynthCode's profit per coding subscription." },
+    { "from": "CMP", "to": "KINT", "weight": -0.35, "relationship": "input_cost", "rationale": "Costly compute slows down Kinetix's virtual robot training." },
+
+    { "from": "OHM", "to": "NRG", "weight": 0.35, "relationship": "energy_demand", "rationale": "Higher Ohm prices encourage more mining rigs to plug in, raising demand for electricity." },
+    { "from": "OHM", "to": "ZTA", "weight": 0.40, "relationship": "macro_sentiment", "rationale": "When investors get excited about digital gold (Ohm), Zeta usually gets a boost too." },
+    { "from": "OHM", "to": "OMNI", "weight": -0.15, "relationship": "capital_rotation", "rationale": "When nervous traders hide in Ohm, they often pull a little money out of risky tech stocks." },
+
+    { "from": "ZTA", "to": "MESH", "weight": 0.70, "relationship": "settlement_rail", "rationale": "TensorMesh pays GPU owners through Zeta; a stronger Zeta network helps TensorMesh grow." },
+    { "from": "ZTA", "to": "AGNT", "weight": 0.80, "relationship": "settlement_rail", "rationale": "AgentPay runs AI bot payments directly on Zeta smart contracts." },
+    { "from": "ZTA", "to": "GRDX", "weight": 0.40, "relationship": "settlement_rail", "rationale": "GridPulse uses Zeta smart contracts to pay battery owners automatically." },
+    { "from": "ZTA", "to": "OHM", "weight": 0.25, "relationship": "macro_sentiment", "rationale": "Stronger demand for Zeta apps boosts investor confidence in digital coins like Ohm." },
+
+    { "from": "ASTR", "to": "VRTX", "weight": 0.80, "relationship": "key_supplier", "rationale": "Aether builds almost all of Vortex's AI chips; factory trouble at Aether hits Vortex hard." },
+    { "from": "ASTR", "to": "HELI", "weight": 0.55, "relationship": "key_supplier", "rationale": "Helios relies on Aether's factories to build its custom cloud chips." },
+    { "from": "ASTR", "to": "PHOT", "weight": 0.45, "relationship": "key_supplier", "rationale": "Photonix uses Aether's precision factory lines to etch its light-based chips." },
+    { "from": "ASTR", "to": "CMP", "weight": -0.60, "relationship": "supply_shock", "rationale": "If Aether builds fewer chips, AI servers get scarce and Compute Futures jump in price." },
+
+    { "from": "VRTX", "to": "PHOT", "weight": -0.50, "relationship": "substitute", "rationale": "When Vortex stays ahead, fewer data centers feel the need to switch to Photonix chips." },
+    { "from": "VRTX", "to": "CRYO", "weight": 0.65, "relationship": "complement", "rationale": "Hot, high-power Vortex chips need CryoCore liquid cooling tanks to run safely." },
+    { "from": "VRTX", "to": "MGLM", "weight": 0.50, "relationship": "equipment_pipeline", "rationale": "Steady Vortex chip deliveries let Megalith fill new server halls and collect rent." },
+    { "from": "VRTX", "to": "ASTR", "weight": 0.70, "relationship": "downstream_customer", "rationale": "Vortex is Aether's biggest AI customer, keeping Aether's factories packed with orders." },
+
+    { "from": "PHOT", "to": "VRTX", "weight": -0.55, "relationship": "substitute", "rationale": "Photonix's energy-saving chips threaten Vortex's dominance in running everyday AI." },
+    { "from": "PHOT", "to": "KINT", "weight": 0.50, "relationship": "key_supplier", "rationale": "Low-power Photonix chips help Kinetix robots think faster without draining their batteries." },
+    { "from": "PHOT", "to": "CRYO", "weight": -0.30, "relationship": "thermal_relief", "rationale": "Cooler light-based chips slightly reduce the need for heavy liquid-cooling tanks." },
+
+    { "from": "CRYO", "to": "MGLM", "weight": 0.35, "relationship": "complement", "rationale": "Better CryoCore cooling lets Megalith pack more paying AI servers into each building." },
+    { "from": "CRYO", "to": "FLUX", "weight": 0.35, "relationship": "datacenter_capex", "rationale": "Liquid-cooled server rooms usually go hand-in-hand with FluxCore power upgrades." },
+
+    { "from": "SMRN", "to": "FLUX", "weight": 0.65, "relationship": "downstream_customer", "rationale": "Every Solis nuclear reactor needs FluxCore heavy-duty electrical gear to connect." },
+    { "from": "SMRN", "to": "MGLM", "weight": 0.45, "relationship": "complement", "rationale": "Dedicated nuclear power lets Megalith open new data centers without waiting on the grid." },
+    { "from": "SMRN", "to": "NRG", "weight": -0.35, "relationship": "supply_relief", "rationale": "More nuclear power supply helps ease high electricity prices over time." },
+
+    { "from": "GRDX", "to": "FLUX", "weight": 0.40, "relationship": "grid_capex", "rationale": "New GridPulse battery parks need FluxCore transformers to hook into power lines." },
+    { "from": "GRDX", "to": "ZTA", "weight": 0.30, "relationship": "settlement_demand", "rationale": "More battery payouts mean more transactions running through the Zeta network." },
+
+    { "from": "FLUX", "to": "MGLM", "weight": 0.40, "relationship": "key_supplier", "rationale": "Faster FluxCore transformer deliveries help Megalith power up new buildings sooner." },
+    { "from": "FLUX", "to": "HELI", "weight": 0.35, "relationship": "key_supplier", "rationale": "Helios relies on FluxCore electrical gear to bring new cloud zones online." },
+
+    { "from": "MGLM", "to": "SMRN", "weight": 0.65, "relationship": "anchor_customer", "rationale": "When Megalith expands, it signs big long-term nuclear power deals with Solis." },
+    { "from": "MGLM", "to": "FLUX", "weight": 0.70, "relationship": "anchor_customer", "rationale": "Megalith's giant building projects are a huge source of orders for FluxCore gear." },
+    { "from": "MGLM", "to": "CRYO", "weight": 0.60, "relationship": "anchor_customer", "rationale": "New Megalith data halls buy CryoCore liquid-cooling systems in bulk." },
+    { "from": "MGLM", "to": "NRG", "weight": 0.45, "relationship": "energy_demand", "rationale": "Opening more AI data centers adds extra electricity demand to the power grid." },
+
+    { "from": "HELI", "to": "ASTR", "weight": 0.45, "relationship": "downstream_customer", "rationale": "More Helios cloud customers mean bigger custom chip orders at Aether Foundry." },
+    { "from": "HELI", "to": "SYNT", "weight": 0.40, "relationship": "distribution_partner", "rationale": "Companies using Helios Cloud often add SynthCode's AI coding bots too." },
+    { "from": "HELI", "to": "LEXI", "weight": 0.35, "relationship": "distribution_partner", "rationale": "Banks on Helios's secure cloud frequently adopt LexiQuant for legal and audit work." },
+    { "from": "HELI", "to": "MESH", "weight": -0.35, "relationship": "substitute", "rationale": "Plentiful, affordable Helios cloud space pulls customers away from TensorMesh." },
+
+    { "from": "MESH", "to": "ZTA", "weight": 0.40, "relationship": "settlement_demand", "rationale": "More GPU rentals on TensorMesh drive extra payment activity on Zeta." },
+    { "from": "MESH", "to": "KOVA", "weight": 0.35, "relationship": "complement", "rationale": "Cheap shared GPUs make it easy for developers to host Kova's free models themselves." },
+
+    { "from": "OMNI", "to": "KOVA", "weight": -0.60, "relationship": "substitute", "rationale": "When OmniMind pulls ahead, fewer teams bother with Kova's open models—and vice versa." },
+    { "from": "OMNI", "to": "CORP", "weight": 0.55, "relationship": "downstream_customer", "rationale": "OmniMind buys huge amounts of legal training data from CorpusVault." },
+    { "from": "OMNI", "to": "SYNT", "weight": 0.45, "relationship": "key_supplier", "rationale": "Smarter OmniMind models directly make SynthCode's coding bots better at their job." },
+    { "from": "OMNI", "to": "BIOL", "weight": 0.40, "relationship": "key_supplier", "rationale": "BioLoom uses OmniMind's science brain to help design new medicines." },
+    { "from": "OMNI", "to": "AEGS", "weight": 0.35, "relationship": "ecosystem_complement", "rationale": "More companies using OmniMind bots means more demand for Aegis AI security guards." },
+
+    { "from": "KOVA", "to": "OMNI", "weight": -0.65, "relationship": "substitute", "rationale": "Strong free models from Kova make it harder for OmniMind to charge high API prices." },
+    { "from": "KOVA", "to": "MESH", "weight": 0.50, "relationship": "complement", "rationale": "Developers love running Kova's open models on TensorMesh's affordable GPUs." },
+    { "from": "KOVA", "to": "QBIT", "weight": 0.55, "relationship": "complement", "rationale": "Open Kova models let QuantaEdge easily shrink them to fit on small devices." },
+    { "from": "KOVA", "to": "PHOT", "weight": 0.40, "relationship": "complement", "rationale": "Kova models are tuned to run smoothly on Photonix's energy-saving light chips." },
+    { "from": "KOVA", "to": "SYNT", "weight": 0.35, "relationship": "key_supplier", "rationale": "Cheap Kova models give SynthCode a low-cost engine for everyday coding tasks." },
+
+    { "from": "CORP", "to": "LEXI", "weight": 0.40, "relationship": "key_supplier", "rationale": "LexiQuant relies on CorpusVault's verified law and finance library for accurate answers." },
+    { "from": "CORP", "to": "BIOL", "weight": 0.35, "relationship": "key_supplier", "rationale": "BioLoom trains its drug-design AI on CorpusVault's trusted medical studies." },
+    { "from": "CORP", "to": "OMNI", "weight": 0.30, "relationship": "complement", "rationale": "Clean, legal datasets from CorpusVault help OmniMind train smarter models safely." },
+
+    { "from": "BIOL", "to": "CORP", "weight": 0.30, "relationship": "downstream_customer", "rationale": "Growing biotech research means BioLoom buys more medical data from CorpusVault." },
+    { "from": "BIOL", "to": "CMP", "weight": 0.25, "relationship": "compute_demand", "rationale": "More drug simulations at BioLoom add extra demand for Compute Futures." },
+
+    { "from": "KINT", "to": "QBIT", "weight": 0.45, "relationship": "downstream_customer", "rationale": "More Kinetix robots in factories mean more software fees for QuantaEdge compression." },
+    { "from": "KINT", "to": "PHOT", "weight": 0.45, "relationship": "downstream_customer", "rationale": "Expanding robot fleets boost orders for Photonix's battery-friendly chips." },
+
+    { "from": "SYNT", "to": "AGNT", "weight": 0.45, "relationship": "downstream_customer", "rationale": "SynthCode's coding bots make thousands of tiny tool payments through AgentPay." },
+    { "from": "SYNT", "to": "HELI", "weight": 0.30, "relationship": "compute_demand", "rationale": "More teams using SynthCode means more server hours rented on Helios Cloud." },
+
+    { "from": "LEXI", "to": "AEGS", "weight": 0.35, "relationship": "complement", "rationale": "Law firms and banks using LexiQuant usually pair it with Aegis safety filters." },
+    { "from": "LEXI", "to": "CORP", "weight": 0.35, "relationship": "downstream_customer", "rationale": "More LexiQuant customers bring extra data-licensing fees to CorpusVault." },
+
+    { "from": "AEGS", "to": "LEXI", "weight": 0.45, "relationship": "regulatory_catalyst", "rationale": "Stricter AI safety rules help both Aegis security and LexiQuant fact-checked AI." },
+    { "from": "AEGS", "to": "HELI", "weight": 0.25, "relationship": "trust_enabler", "rationale": "Aegis safety approvals make cautious banks comfortable moving AI onto Helios Cloud." },
+
+    { "from": "AGNT", "to": "ZTA", "weight": 0.45, "relationship": "settlement_demand", "rationale": "Growing AI bot payments increase fee demand and usage on the Zeta network." },
+    { "from": "AGNT", "to": "SYNT", "weight": 0.35, "relationship": "ecosystem_complement", "rationale": "Easy bot wallets let SynthCode agents automatically pay for tools they need." },
+
+    { "from": "QBIT", "to": "KINT", "weight": 0.45, "relationship": "key_enabler", "rationale": "Shrinking AI models makes Kinetix robots faster and smarter on battery power." },
+    { "from": "QBIT", "to": "KOVA", "weight": 0.40, "relationship": "ecosystem_complement", "rationale": "Better compression lets Kova's free models run easily on ordinary laptops." },
+    { "from": "QBIT", "to": "CMP", "weight": -0.35, "relationship": "efficiency_relief", "rationale": "Smaller, compressed AI models need fewer server hours, easing Compute Futures prices." },
+    { "from": "QBIT", "to": "MGLM", "weight": -0.30, "relationship": "demand_relief", "rationale": "If AI runs on small devices instead of giant clouds, Megalith rents fewer racks." }
+  ]
+}

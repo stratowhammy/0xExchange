@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>0xNet — OPEX AI Securities Exchange Simulator</title>
+  <link rel="stylesheet" href="/styles.css?v=6" />
+</head>
+<body>
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- Top Persistent Header & Benchmark Ticker Bar -->
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-logo">0xNet</div>
+      <div class="brand-meta">
+        <span class="brand-title">AI Securities Exchange</span>
+        <span class="badge badge-opex">OPEX Engine</span>
+      </div>
+    </div>
+
+    <div class="topbar-benchmarks" id="topbar-benchmarks">
+      <div class="bench-pill bench-fiat" title="Delta is the invariant exchange fiat currency">
+        <span class="bench-sym">Δ</span>
+        <span class="bench-val">1.00 Δ</span>
+        <span class="bench-tag">CONSTANT FIAT</span>
+      </div>
+      <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Delta Central Bank Policy Rate (correlates to Delta Treasury Bond yields)">
+        <span class="bench-sym">CB Rate</span>
+        <span class="mono" id="topbar-cb-rate">4.25%</span>
+        <span class="bench-tag">DELTA CB</span>
+      </div>
+      <!-- OHM, ZTA, NRG, CMP populated dynamically -->
+    </div>
+
+    <div class="topbar-controls">
+      <div class="sse-status" id="sse-status">
+        <span class="dot"></span>
+        <span class="sse-label">Connecting...</span>
+      </div>
+
+      <div class="account-box">
+        <label for="account-select">Trader:</label>
+        <select id="account-select"></select>
+        <button class="btn btn-ghost btn-sm" id="btn-new-student" title="Register a new student with 100,000 Δ">+ Student</button>
+      </div>
+
+      <div class="nav-balance" id="nav-balance">
+        <span class="muted">NAV:</span>
+        <strong id="header-nav-value">— Δ</strong>
+      </div>
+    </div>
+  </header>
+
+  <!-- Primary Navigation Tabs -->
+  <nav class="main-nav">
+    <button class="nav-tab active" data-view="trade">Trade Terminal</button>
+    <button class="nav-tab" data-view="bonds">Treasury Bonds (Δ)</button>
+    <button class="nav-tab" data-view="central-bank">Central Bank</button>
+    <button class="nav-tab" data-view="dossiers">Markets &amp; Company Dossiers</button>
+    <button class="nav-tab" data-view="interconnections">Interconnection Map</button>
+    <button class="nav-tab" data-view="portfolio">Portfolio &amp; Leaderboard</button>
+    <button class="nav-tab" data-view="teacher">Teacher Control Panel</button>
+    <div class="nav-spacer"></div>
+    <div class="nav-news-ticker" id="nav-news-ticker">
+      <span class="muted">Market Feed:</span>
+      <span id="latest-headline">Exchange initialized — all resting orders within ±5% band</span>
+    </div>
+  </nav>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- VIEW 1: TRADE TERMINAL -->
+    <section id="view-trade" class="view active">
+      <div class="trade-grid">
+        <!-- Left Watchlist -->
+        <aside class="panel watchlist-panel">
+          <div class="panel-header">
+            <h3>AI Markets (24)</h3>
+            <span class="muted small">Quoted in Δ</span>
+          </div>
+          <div class="watchlist-filters">
+            <input type="text" id="watchlist-search" placeholder="Search ticker or company..." />
+            <select id="watchlist-sector">
+              <option value="ALL">All Sectors (24)</option>
+              <option value="Digital Currency">Digital Currencies (OHM, ZTA)</option>
+              <option value="Commodity Futures">Commodities Futures (NRG, CMP)</option>
+              <option value="Silicon & Hardware">Silicon &amp; Hardware</option>
+              <option value="Energy & Grid Infrastructure">Energy &amp; Grid Infrastructure</option>
+              <option value="Cloud & Datacenters">Cloud &amp; Datacenters</option>
+              <option value="Foundation Models & Data">Foundation Models &amp; Data</option>
+              <option value="Applied AI & Robotics">Applied AI &amp; Robotics</option>
+              <option value="AI Security & Agent Economy">AI Security &amp; Agent Economy</option>
+            </select>
+          </div>
+          <div class="watchlist-items" id="watchlist-items"></div>
+        </aside>
+
+        <!-- Center Column: Chart + Activity Tabs -->
+        <div class="center-col">
+          <!-- Selected Security Header -->
+          <div class="panel asset-header" id="asset-header">
+            <div class="asset-title-block">
+              <div class="asset-symbol-row">
+                <h2 id="active-symbol">VRTX</h2>
+                <span class="badge" id="active-category">AI Equity</span>
+                <span class="badge badge-sector" id="active-sector">Silicon &amp; Hardware</span>
+              </div>
+              <div class="asset-name-row">
+                <span id="active-name">Vortex Silicon Corp.</span>
+                <span class="muted">—</span>
+                <span id="active-tagline" class="muted"></span>
+              </div>
+            </div>
+
+            <div class="asset-stats-row">
+              <div class="stat-item">
+                <span class="stat-label">Last Price</span>
+                <span class="stat-value price-big" id="active-price">—</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">24h Change</span>
+                <span class="stat-value" id="active-change">—</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">24h High / Low</span>
+                <span class="stat-value" id="active-highlow">—</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">24h Vol</span>
+                <span class="stat-value" id="active-volume">—</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">Next 15m Tick</span>
+                <span class="stat-value mono" id="active-countdown">—</span>
+              </div>
+            </div>
+
+            <div class="asset-quick-actions">
+              <button class="btn btn-ghost btn-sm" id="btn-open-dossier">Backstory &amp; Dossier</button>
+              <button class="btn btn-ghost btn-sm" id="btn-open-map">View Ripple Links</button>
+            </div>
+          </div>
+
+          <!-- Candlestick Chart -->
+          <div class="panel chart-panel">
+            <div class="panel-header chart-header-bar">
+              <div class="chart-title">
+                <span>Price Action (Δ)</span>
+                <span class="muted small" id="chart-band-info">TradingView · Scroll to zoom · Drag to pan</span>
+              </div>
+              <div class="chart-controls-row">
+                <div class="sma-toggles" aria-label="Moving Average Overlays">
+                  <button type="button" class="sma-chip active" data-sma="20"><span class="sma-dot" style="background:#38bdf8"></span>SMA20</button>
+                  <button type="button" class="sma-chip" data-sma="50"><span class="sma-dot" style="background:#f59e0b"></span>SMA50</button>
+                  <button type="button" class="sma-chip" data-sma="100"><span class="sma-dot" style="background:#c084fc"></span>SMA100</button>
+                  <button type="button" class="sma-chip" data-sma="200"><span class="sma-dot" style="background:#f472b6"></span>SMA200</button>
+                </div>
+                <div class="chart-ranges" aria-label="Zoom Range">
+                  <button type="button" class="btn-chip" data-range="30">30</button>
+                  <button type="button" class="btn-chip" data-range="60">60</button>
+                  <button type="button" class="btn-chip" data-range="150">150</button>
+                  <button type="button" class="btn-chip active" data-range="ALL">ALL</button>
+                  <button type="button" class="btn-mini" id="btn-zoom-in" title="Zoom in">+</button>
+                  <button type="button" class="btn-mini" id="btn-zoom-out" title="Zoom out">−</button>
+                  <button type="button" class="btn-mini" id="btn-zoom-fit" title="Fit all candles">Fit</button>
+                </div>
+                <div class="chart-intervals" aria-label="Candle Interval">
+                  <button type="button" class="btn-chip active" data-interval="15m">15m</button>
+                  <button type="button" class="btn-chip" data-interval="1m">1m</button>
+                  <button type="button" class="btn-mini" id="btn-export-csv" title="Download full pricing history (.csv) for Google Sheets">Export CSV</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-legend-bar" id="chart-legend-bar"></div>
+            <div class="chart-wrap">
+              <div id="tv-chart-container"></div>
+            </div>
+          </div>
+
+          <!-- Bottom Center: Trades / Open Orders / Contagion Feed -->
+          <div class="panel activity-panel">
+            <div class="panel-header tabs-header">
+              <div class="sub-tabs">
+                <button class="sub-tab active" data-subtab="tape">Recent Trades</button>
+                <button class="sub-tab" data-subtab="open-orders">My Open Orders (<span id="open-orders-count">0</span>)</button>
+                <button class="sub-tab" data-subtab="my-trades">My Trade History</button>
+                <button class="sub-tab" data-subtab="feed">Contagion &amp; 15m Tick Feed</button>
+              </div>
+            </div>
+            <div class="activity-body" id="activity-body"></div>
+          </div>
+        </div>
+
+        <!-- Right Column: Transparent Order Book + Order Ticket -->
+        <div class="right-col">
+          <!-- Transparent ±5% Order Book -->
+          <div class="panel orderbook-panel">
+            <div class="panel-header">
+              <h3>Transparent Order Book</h3>
+              <span class="badge badge-band">±5% Band</span>
+            </div>
+            <div class="ob-columns">
+              <span>Price (Δ)</span>
+              <span>Qty</span>
+              <span>Total (Δ)</span>
+              <span>vs Mid</span>
+            </div>
+            <div class="ob-asks" id="ob-asks"></div>
+            <div class="ob-spread-bar" id="ob-spread-bar">
+              <span>Current: <strong id="ob-mid-price">—</strong></span>
+              <span class="muted small" id="ob-spread-pct">Spread: —</span>
+            </div>
+            <div class="ob-bids" id="ob-bids"></div>
+          </div>
+
+          <!-- Order Entry Ticket -->
+          <div class="panel ticket-panel">
+            <div class="ticket-sides">
+              <button class="side-btn active buy" data-side="BUY">Buy <span class="ticket-ticker">VRTX</span></button>
+              <button class="side-btn sell" data-side="SELL">Sell <span class="ticket-ticker">VRTX</span></button>
+            </div>
+
+            <form id="order-form" class="ticket-form">
+              <div class="form-row-inline">
+                <label>Order Type</label>
+                <div class="type-toggle">
+                  <button type="button" class="btn-chip active" data-type="LIMIT">LIMIT</button>
+                  <button type="button" class="btn-chip" data-type="MARKET">MARKET</button>
+                </div>
+              </div>
+
+              <div class="form-group" id="price-input-group">
+                <div class="label-row">
+                  <label for="order-price">Limit Price (Δ)</label>
+                  <span class="small muted" id="band-bounds-hint">Band: —</span>
+                </div>
+                <input type="number" id="order-price" step="any" required />
+                <div class="quick-pcts">
+                  <button type="button" class="btn-mini" data-pct="-5">-5%</button>
+                  <button type="button" class="btn-mini" data-pct="-2">-2%</button>
+                  <button type="button" class="btn-mini" data-pct="0">Current</button>
+                  <button type="button" class="btn-mini" data-pct="2">+2%</button>
+                  <button type="button" class="btn-mini" data-pct="5">+5%</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div class="label-row">
+                  <label for="order-qty">Quantity (<span class="ticket-ticker">VRTX</span>)</label>
+                  <span class="small muted">Avail: <strong id="ticket-available">—</strong></span>
+                </div>
+                <input type="number" id="order-qty" step="any" min="0.001" required />
+              </div>
+
+              <div class="ticket-summary">
+                <div class="summary-line">
+                  <span>Estimated Total</span>
+                  <strong id="ticket-total">0.00 Δ</strong>
+                </div>
+                <div class="summary-line small muted" id="ticket-execution-hint">
+                  Crossing best ask/bid executes immediately.
+                </div>
+              </div>
+
+              <button type="submit" id="btn-submit-order" class="btn btn-buy btn-block">Place Buy Order</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: MARKETS & COMPANY DOSSIERS -->
+    <section id="view-dossiers" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Markets, Currencies &amp; Fictional AI Company Dossiers</h2>
+          <p class="muted">Explore the economic backstories, revenue models, risk factors, and supply-chain connections behind Delta (Δ), Ohm (OHM), Zeta (ZTA), Energy &amp; Compute Futures, and all 20 AI corporations.</p>
+        </div>
+        <div class="view-actions">
+          <input type="text" id="dossier-search" placeholder="Filter by ticker, name, or keyword..." />
+          <select id="dossier-category">
+            <option value="ALL">All Securities (25 incl. Delta)</option>
+            <option value="Fiat Settlement Currency">Fiat Currency (Delta)</option>
+            <option value="Digital Currency">Digital Currencies (Ohm, Zeta)</option>
+            <option value="Commodity Futures">Commodities Futures (Energy, Compute)</option>
+            <option value="AI Equity">20 AI Companies</option>
+          </select>
+        </div>
+      </div>
+      <div class="dossier-layout">
+        <div class="dossier-grid" id="dossier-grid"></div>
+        <aside class="panel dossier-detail" id="dossier-detail"></aside>
+      </div>
+    </section>
+
+    <!-- VIEW 3: INTERCONNECTION MAP -->
+    <section id="view-interconnections" class="view">
+      <div class="view-header">
+        <div>
+          <h2>AI Economy Interconnection &amp; Contagion Map</h2>
+          <p class="muted">Click any security to inspect its upstream drivers and downstream price impacts. Green solid lines indicate positive correlation; red dashed lines indicate inverse/competitive relationships.</p>
+        </div>
+        <div class="view-actions">
+          <label for="map-focus-select">Focus Security:</label>
+          <select id="map-focus-select"></select>
+        </div>
+      </div>
+      <div class="map-layout">
+        <div class="panel map-canvas-panel">
+          <svg id="interconnection-svg" viewBox="0 0 1120 620" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <aside class="panel map-inspector" id="map-inspector"></aside>
+      </div>
+    </section>
+
+    <!-- VIEW 4: PORTFOLIO & LEADERBOARD -->
+    <section id="view-portfolio" class="view">
+      <div class="portfolio-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Active Student Portfolio — <span id="port-student-name">Alice Chen</span></h3>
+            <span class="badge" id="port-pnl-badge">+0.00%</span>
+          </div>
+          <div class="port-kpis" id="port-kpis"></div>
+          <h4 class="section-subhead">Security Holdings (Marked to Market in Δ)</h4>
+          <div id="port-holdings-table"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Classroom Leaderboard</h3>
+            <span class="muted small">Ranked by Net Asset Value (Δ)</span>
+          </div>
+          <div id="leaderboard-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: TEACHER CONTROL PANEL -->
+    <section id="view-teacher" class="view">
+      <div class="teacher-grid">
+        <div class="panel teacher-scenarios-panel">
+          <div class="panel-header">
+            <h3>Classroom Market Shock Scenarios</h3>
+            <span class="muted small">Execute real orders &amp; trigger interconnection ripples</span>
+          </div>
+          <div class="scenarios-grid" id="scenarios-grid"></div>
+        </div>
+
+        <div class="panel teacher-schedule-panel">
+          <div class="panel-header">
+            <h3>Staggered 15-Minute Order Processor</h3>
+            <div class="teacher-speed-controls">
+              <button class="btn-chip active" data-speed="1">1x (Real 15m)</button>
+              <button class="btn-chip" data-speed="10">10x (90s)</button>
+              <button class="btn-chip" data-speed="60">60x (15s)</button>
+              <button class="btn btn-ghost btn-sm" id="btn-toggle-pause">Pause</button>
+              <button class="btn btn-primary btn-sm" id="btn-tick-next">Run Next Tick Now</button>
+            </div>
+          </div>
+          <p class="muted small padded-note">
+            Every 15 minutes (staggered by 37.5s per security at 1x), the exchange executes the resting BUY or SELL order closest to current price and replaces it with a new order 5% away from the new price.
+          </p>
+          <div class="schedule-table-wrap" id="schedule-table-wrap"></div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
+            <h3>Classroom Administration &amp; OPEX Endpoints</h3>
+          </div>
+          <div class="admin-flex">
+            <form id="teacher-add-student-form" class="inline-form">
+              <input type="text" id="new-stu-id" placeholder="Student ID (e.g. jordan)" required />
+              <input type="text" id="new-stu-name" placeholder="Display Name (e.g. Jordan Lee)" required />
+              <button type="submit" class="btn btn-primary btn-sm">Create Student (100,000 Δ)</button>
+            </form>
+            <div class="admin-danger" style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-ghost btn-sm" id="btn-export-all-csv">Export All 24 Assets CSV</button>
+              <button class="btn btn-danger btn-sm" id="btn-reset-exchange">Reset Entire Exchange Simulation</button>
+            </div>
+          </div>
+          <div class="opex-endpoints-box">
+            <strong>OPEX REST Compatibility Endpoints (Live):</strong>
+            <code>GET /api/v3/ticker/price</code>
+            <code>GET /api/v3/depth?symbol=VRTX</code>
+            <code>GET /api/v3/trades?symbol=NRG</code>
+            <code>POST /api/v3/order</code>
+            <code>GET /api/v3/currencyInfo/quotes</code>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 6: DELTA TREASURY BONDS -->
+    <section id="view-bonds" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Delta (Δ) Sovereign Treasury Bonds</h2>
+          <p class="muted">Bond yields directly track the interest rate and sovereign yield curve set by the Central Bank of Delta simulator.</p>
+        </div>
+        <div class="view-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-bonds-sync">Sync with Central Bank</button>
+          <button class="btn btn-primary btn-sm" id="btn-bonds-fastforward" title="Advance bond clocks by 15 minutes to test coupon accrual &amp; maturity">Fast-Forward +15m (Demo)</button>
+        </div>
+      </div>
+
+      <div class="bonds-macro-strip" id="bonds-macro-strip"></div>
+
+      <div class="bonds-layout">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Available Delta Treasury Offerings</h3>
+            <span class="muted small">Click any series to select for purchase</span>
+          </div>
+          <div class="bond-offerings-grid" id="bond-offerings-grid"></div>
+        </div>
+
+        <aside class="panel bonds-ticket-panel">
+          <div class="panel-header">
+            <h3>Purchase Delta Treasury Bond</h3>
+            <span class="badge" id="bond-ticket-rate-badge">4.25% APY</span>
+          </div>
+          <form id="bond-buy-form" class="ticket-form">
+            <div class="form-group">
+              <label for="bond-series-select">Treasury Series</label>
+              <select id="bond-series-select"></select>
+            </div>
+            <div class="form-group">
+              <div class="label-row">
+                <label for="bond-principal-input">Principal Investment (Δ)</label>
+                <span class="small muted">Avail: <strong id="bond-cash-avail">— Δ</strong></span>
+              </div>
+              <input type="number" id="bond-principal-input" step="100" min="100" value="5000" required />
+              <div class="quick-pcts">
+                <button type="button" class="btn-mini bond-preset" data-amount="1000">1,000 Δ</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="5000">5,000 Δ</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="10000">10,000 Δ</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="25000">25,000 Δ</button>
+              </div>
+            </div>
+            <div class="ticket-summary" id="bond-payout-preview"></div>
+            <button type="submit" class="btn btn-buy btn-block">Buy Delta Treasury Bond</button>
+          </form>
+        </aside>
+      </div>
+
+      <div class="panel" style="margin-top:12px;">
+        <div class="panel-header">
+          <h3>My Delta Treasury Bond Holdings (<span id="my-bonds-count">0</span>)</h3>
+          <span class="muted small">Secondary MTM value moves inversely with Central Bank yield changes</span>
+        </div>
+        <div id="my-bonds-table"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 7: INTEGRATED CENTRAL BANK DASHBOARD -->
+    <section id="view-central-bank" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Central Bank of Delta — Monetary Policy Dashboard</h2>
+          <p class="muted">Powered by CentralBankBonanza &amp; Tabler. Adjusting the interest rate immediately updates Delta Treasury Bond rates across 0xNet.</p>
+        </div>
+        <div class="view-actions">
+          <button class="btn btn-ghost btn-sm" id="btn-cb-toggle-mode">Switch to Native Quick Desk</button>
+          <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="http://127.0.0.1:8090" target="_blank" rel="noopener">Open Standalone Tabler App ↗</a>
+        </div>
+      </div>
+
+      <div class="panel cb-embed-wrap" id="cb-iframe-panel">
+        <iframe id="cb-dashboard-iframe" src="about:blank" title="Delta Central Bank Tabler Dashboard"></iframe>
+      </div>
+
+      <div class="panel cb-native-wrap hidden" id="cb-native-panel">
+        <div class="panel-header">
+          <h3>0xNet Integrated Central Banker Quick Desk</h3>
+          <span class="badge" id="cb-native-status">Synced</span>
+        </div>
+        <div class="cb-native-body" id="cb-native-body"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Register Student Modal -->
+  <div class="modal-backdrop hidden" id="student-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Register Classroom Trader</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-modal">✕</button>
+      </div>
+      <form id="modal-student-form" class="modal-form">
+        <label>Student Handle (alphanumeric)</label>
+        <input type="text" id="modal-stu-id" placeholder="e.g. maya" required />
+        <label>Full Name</label>
+        <input type="text" id="modal-stu-name" placeholder="e.g. Maya Lin" required />
+        <p class="small muted">New accounts are automatically funded with <strong>100,000.00 Δ</strong> (constant fiat currency).</p>
+        <button type="submit" class="btn btn-primary btn-block">Create Account &amp; Switch</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="/app.js?v=8" type="module"></script>
+</body>
+</html>

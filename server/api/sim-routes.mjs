@@ -1,0 +1,214 @@
+import { formatStep } from '../engine/precision.mjs';
+import { parseRequestParams, sendJson } from './opex-routes.mjs';
+
+function formatUtcForSheets(ms) {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function computeSmaSeries(candles, period) {
+  const out = new Array(candles.length).fill(null);
+  if (candles.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < candles.length; i++) {
+    sum += candles[i].close;
+    if (i >= period) sum -= candles[i - period].close;
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
+function sendCsv(res, filename, csvBody) {
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Access-Control-Allow-Origin': '*'
+  });
+  res.end(csvBody);
+  return true;
+}
+
+export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
+  const pathname = urlObj.pathname;
+  const method = req.method;
+
+  try {
+    if (method === 'GET' && pathname === '/api/sim/stream') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*'
+      });
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-cb1', time: Date.now() })}\n\n`);
+
+      const unsub = exchange.subscribe((evt) => {
+        res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
+      });
+      const heartbeat = setInterval(() => {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      }, 20000);
+      if (typeof heartbeat.unref === 'function') heartbeat.unref();
+
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        unsub();
+      });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/overview') {
+      return sendJson(res, 200, {
+        ...exchange.getOverview(scheduler),
+        scheduleMeta: {
+          speedMultiplier: scheduler.speedMultiplier,
+          paused: scheduler.paused,
+          effectiveCycleMs: scheduler.effectiveCycleMs(),
+          slotSpacingMs: scheduler.slotIntervalMs()
+        }
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/export/all.csv') {
+      const validInterval = urlObj.searchParams.get('interval') === '1m' ? '1m' : '15m';
+      const symbols = exchange.getAllSymbols();
+      const byTime = new Map();
+
+      for (const sym of symbols) {
+        const asset = exchange.assets.get(sym);
+        const rows = exchange.store.getCandles(sym, validInterval, null);
+        for (const c of rows) {
+          if (!byTime.has(c.openTime)) byTime.set(c.openTime, new Map());
+          byTime.get(c.openTime).set(sym, formatStep(c.close, asset.pricePrecision));
+        }
+      }
+
+      const times = Array.from(byTime.keys()).sort((a, b) => a - b);
+      const lines = [`Timestamp,Date_UTC,${symbols.join(',')}`];
+      for (const ts of times) {
+        const rowMap = byTime.get(ts);
+        const vals = symbols.map((sym) => rowMap.get(sym) ?? '');
+        lines.push(`${ts},${formatUtcForSheets(ts)},${vals.join(',')}`);
+      }
+      return sendCsv(res, `0xnet_all_assets_${validInterval}_closes.csv`, lines.join('\n') + '\n');
+    }
+
+    if (method === 'GET' && pathname.startsWith('/api/sim/asset/') && pathname.endsWith('/csv')) {
+      const rawSymbol = decodeURIComponent(pathname.slice('/api/sim/asset/'.length, -'/csv'.length));
+      const cleanSymbol = exchange.normalizeTicker(rawSymbol);
+      if (!cleanSymbol) {
+        return sendJson(res, 404, { error: `Unknown symbol: ${rawSymbol}` });
+      }
+      const asset = exchange.assets.get(cleanSymbol);
+      const validInterval = urlObj.searchParams.get('interval') === '1m' ? '1m' : '15m';
+      const candles = exchange.store.getCandles(cleanSymbol, validInterval, null);
+
+      const sma20 = computeSmaSeries(candles, 20);
+      const sma50 = computeSmaSeries(candles, 50);
+      const sma100 = computeSmaSeries(candles, 100);
+      const sma200 = computeSmaSeries(candles, 200);
+
+      const lines = ['Timestamp,Date_UTC,Symbol,Interval,Open,High,Low,Close,Volume,SMA20,SMA50,SMA100,SMA200'];
+      for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        const fmtSma = (arr) => (arr[i] !== null ? formatStep(arr[i], asset.pricePrecision) : '');
+        lines.push([
+          c.openTime,
+          formatUtcForSheets(c.openTime),
+          cleanSymbol,
+          validInterval,
+          formatStep(c.open, asset.pricePrecision),
+          formatStep(c.high, asset.pricePrecision),
+          formatStep(c.low, asset.pricePrecision),
+          formatStep(c.close, asset.pricePrecision),
+          formatStep(c.volume, asset.qtyPrecision),
+          fmtSma(sma20),
+          fmtSma(sma50),
+          fmtSma(sma100),
+          fmtSma(sma200)
+        ].join(','));
+      }
+      return sendCsv(res, `${cleanSymbol}_${validInterval}_prices.csv`, lines.join('\n') + '\n');
+    }
+
+    if (method === 'GET' && pathname.startsWith('/api/sim/asset/')) {
+      const symbol = decodeURIComponent(pathname.slice('/api/sim/asset/'.length));
+      return sendJson(res, 200, exchange.getAssetDossier(symbol, scheduler));
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/interconnections') {
+      return sendJson(res, 200, exchange.getInterconnectionsGraph());
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/accounts') {
+      return sendJson(res, 200, exchange.getAccounts());
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/accounts') {
+      const params = await parseRequestParams(req, urlObj);
+      const portfolio = exchange.registerAccount({
+        id: params.id,
+        displayName: params.displayName
+      });
+      return sendJson(res, 201, portfolio);
+    }
+
+    if (method === 'GET' && pathname.startsWith('/api/sim/accounts/') && pathname.endsWith('/portfolio')) {
+      const parts = pathname.split('/');
+      const accountId = decodeURIComponent(parts[4]);
+      return sendJson(res, 200, exchange.getPortfolio(accountId));
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/leaderboard') {
+      return sendJson(res, 200, exchange.getLeaderboard());
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/schedule') {
+      return sendJson(res, 200, scheduler.getSchedule());
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/events') {
+      const limit = Number(urlObj.searchParams.get('limit') || 50);
+      return sendJson(res, 200, exchange.store.getRecentEvents(limit));
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/teacher/scenarios') {
+      return sendJson(res, 200, exchange.scenarios);
+    }
+
+    if (method === 'POST' && pathname.startsWith('/api/sim/teacher/scenarios/')) {
+      const id = decodeURIComponent(pathname.slice('/api/sim/teacher/scenarios/'.length));
+      const result = exchange.triggerScenario(id);
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/teacher/tick') {
+      const params = await parseRequestParams(req, urlObj);
+      const result = params.symbol
+        ? scheduler.triggerSymbolNow(params.symbol)
+        : scheduler.triggerNextNow();
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/teacher/speed') {
+      const params = await parseRequestParams(req, urlObj);
+      if (params.speedMultiplier !== undefined) {
+        scheduler.setSpeed(Number(params.speedMultiplier));
+      }
+      if (params.paused !== undefined) {
+        scheduler.setPaused(params.paused === true || params.paused === 'true');
+      }
+      return sendJson(res, 200, scheduler.getSchedule());
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/teacher/reset') {
+      const overview = exchange.resetSimulation();
+      scheduler._initSlots(Date.now());
+      return sendJson(res, 200, { ok: true, overview, schedule: scheduler.getSchedule() });
+    }
+
+    return false;
+  } catch (err) {
+    return sendJson(res, 400, { error: err.message });
+  }
+}

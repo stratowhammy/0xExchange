@@ -1,0 +1,120 @@
+{
+  "scenarios": [
+    {
+      "id": "pacific-grid-blackout",
+      "title": "Pacific Grid Heatwave & Substation Failure",
+      "headline": "BREAKING: Extreme Grid Stress Spikes Grid Energy Futures (NRG) +4.5%",
+      "summary": "A prolonged West Coast heatwave and transmission corridor trip forces utilities to curtail industrial load. NRG spikes +4.5%, squeezing Megalith (MGLM) and Helios (HELI) margins while igniting rallies in Solis Nuclear (SMRN), GridPulse (GRDX), Photonix (PHOT), and Compute Futures (CMP).",
+      "lessonTopic": "Commodity Pass-Through & Margin Compression",
+      "shocks": [
+        {
+          "symbol": "NRG",
+          "pctDelta": 4.5
+        }
+      ]
+    },
+    {
+      "id": "aether-euv-fire",
+      "title": "Aether Foundry EUV Cleanroom Incident",
+      "headline": "ALERT: Cleanroom Contamination Halts Fab 14 at Aether Foundry (ASTR) -4.8%",
+      "summary": "A chemical filtration fire knocks out two 1.4nm EUV lithography lines at Aether Foundry (ASTR). Wafer bottleneck fears hit Vortex Silicon (VRTX) and Helios (HELI) directly, while acute hardware scarcity drives Compute Futures (CMP) sharply higher.",
+      "lessonTopic": "Single-Point Supply Chain Bottlenecks",
+      "shocks": [
+        {
+          "symbol": "ASTR",
+          "pctDelta": -4.8
+        }
+      ]
+    },
+    {
+      "id": "photonix-breakthrough",
+      "title": "Photonix Ships 3x Optical Inference Card",
+      "headline": "TECH SHOCK: Photonix (PHOT) Unveils LightCore-X2 Optical Chip +4.6%",
+      "summary": "Photonix demonstrates a 3x throughput-per-watt jump on frontier inference benchmarks. Investors rotate aggressively out of Vortex Silicon (VRTX) into PHOT and edge-robotics partner Kinetix (KINT).",
+      "lessonTopic": "Architectural Disruption & Substitutes",
+      "shocks": [
+        {
+          "symbol": "PHOT",
+          "pctDelta": 4.6
+        }
+      ]
+    },
+    {
+      "id": "kova-open-reasoning",
+      "title": "Kova Releases Open-Weight Frontier Model",
+      "headline": "MODEL SHOCK: Kova (KOVA) Open-Weights Match Frontier Reasoning Benchmarks (+4.5%)",
+      "summary": "Kova publishes permissive weights rivaling closed-weight leaders. OmniMind (OMNI) faces immediate API pricing pressure (-3.8%), while TensorMesh (MESH), QuantaEdge (QBIT), and Photonix (PHOT) rally on self-hosted inference demand.",
+      "lessonTopic": "Open vs. Closed Business Models & Commoditization",
+      "shocks": [
+        {
+          "symbol": "KOVA",
+          "pctDelta": 4.5
+        },
+        {
+          "symbol": "OMNI",
+          "pctDelta": -3.8
+        }
+      ]
+    },
+    {
+      "id": "zeta-agent-upgrade",
+      "title": "Zeta Protocol Cuts Gas Fees by 90%",
+      "headline": "CRYPTO UPGRADE: Zeta (ZTA) Activates Zero-Knowledge Rollup Sharding (+4.5%)",
+      "summary": "Zeta's mainnet upgrade slashes smart-contract execution costs by 90%, unlocking sub-cent machine-to-machine commerce on AgentPay (AGNT), decentralized compute on TensorMesh (MESH), and battery settlements on GridPulse (GRDX).",
+      "lessonTopic": "Network Effects & Smart-Contract Settlement Rails",
+      "shocks": [
+        {
+          "symbol": "ZTA",
+          "pctDelta": 4.5
+        }
+      ]
+    },
+    {
+      "id": "ohm-halving-shock",
+      "title": "Ohm Issuance Halving & Treasury Allocation",
+      "headline": "MONETARY EVENT: Ohm (OHM) Completes Supply Halving Amid Institutional Buying (+4.5%)",
+      "summary": "Ohm's programmatic block reward drops by 50%, tightening liquid supply. Digital-gold inflows lift OHM (+4.5%), pull Zeta (ZTA) higher, and increase validator demand for Grid Energy Futures (NRG).",
+      "lessonTopic": "Hard-Capped Monetary Assets vs. Fiat Unit of Account (Δ)",
+      "shocks": [
+        {
+          "symbol": "OHM",
+          "pctDelta": 4.5
+        }
+      ]
+    },
+    {
+      "id": "compute-glut-capex-cut",
+      "title": "Enterprise AI Capex Digestion & Compute Glut",
+      "headline": "MARKET CORRECTION: Hyperscalers Pause Cluster Leases; CMP Falls -4.5%",
+      "summary": "Quarterly enterprise surveys show slower short-term ROI, causing cluster oversupply. Compute Futures (CMP) drop -4.5% and Megalith (MGLM) slides -3.2%, hitting Vortex Silicon (VRTX) while giving margin relief to OmniMind (OMNI), BioLoom (BIOL), and SynthCode (SYNT).",
+      "lessonTopic": "Capex Cycles & Downstream Margin Relief",
+      "shocks": [
+        {
+          "symbol": "CMP",
+          "pctDelta": -4.5
+        },
+        {
+          "symbol": "MGLM",
+          "pctDelta": -3.2
+        }
+      ]
+    },
+    {
+      "id": "ai-safety-mandate",
+      "title": "Federal AI Audit & Runtime Guardrail Mandate",
+      "headline": "POLICY SHOCK: Regulators Mandate Certified AI Firewalls; AEGS Surges +4.8%",
+      "summary": "Following a high-profile automated trading glitch, regulators mandate runtime AI guardrails and auditable citations for financial & enterprise deployments. Aegis (AEGS) surges +4.8% and LexiQuant (LEXI) rallies +2.5%.",
+      "lessonTopic": "Regulatory Catalysts & Counter-Cyclical Defense Assets",
+      "shocks": [
+        {
+          "symbol": "AEGS",
+          "pctDelta": 4.8
+        },
+        {
+          "symbol": "LEXI",
+          "pctDelta": 2.5
+        }
+      ]
+    }
+  ]
+}

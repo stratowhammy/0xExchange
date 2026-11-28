@@ -1,0 +1,395 @@
+import { after, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { ExchangeEngine } from '../server/engine/exchange.mjs';
+import { CYCLE_DURATION_MS, StaggeredScheduler } from '../server/engine/scheduler.mjs';
+import { roundToStep } from '../server/engine/precision.mjs';
+import { createServer } from '../server/index.mjs';
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+describe('0xNet AI Securities Exchange Simulator', () => {
+  it('1. Catalog & interconnections integrity: Δ constant, OHM, ZTA, NRG, CMP, and 20 AI companies', () => {
+    const catalog = JSON.parse(fs.readFileSync(path.join(rootDir, 'config', 'exchange-catalog.json'), 'utf8'));
+    const inter = JSON.parse(fs.readFileSync(path.join(rootDir, 'config', 'interconnections.json'), 'utf8'));
+
+    assert.equal(catalog.fiatCurrency.symbol, 'Δ');
+    assert.equal(catalog.fiatCurrency.constantValue, 1.0);
+    assert.equal(catalog.fiatCurrency.isFiat, true);
+
+    assert.equal(catalog.assets.length, 24);
+    const aiCompanies = catalog.assets.filter((a) => a.category === 'AI Equity');
+    assert.equal(aiCompanies.length, 20);
+
+    const symbols = new Set(catalog.assets.map((a) => a.symbol));
+    for (const required of ['OHM', 'ZTA', 'NRG', 'CMP']) {
+      assert.ok(symbols.has(required), `Missing required asset ${required}`);
+    }
+    for (const a of catalog.assets) {
+      assert.ok(a.backstory && a.backstory.length > 100, `Backstory missing for ${a.symbol}`);
+      assert.equal(a.pair, a.symbol);
+    }
+
+    const degree = new Map([...symbols].map((s) => [s, 0]));
+    for (const edge of inter.edges) {
+      assert.ok(symbols.has(edge.from), `Unknown edge.from: ${edge.from}`);
+      assert.ok(symbols.has(edge.to), `Unknown edge.to: ${edge.to}`);
+      assert.notEqual(edge.from, edge.to);
+      assert.ok(edge.weight >= -1 && edge.weight <= 1 && edge.weight !== 0);
+      degree.set(edge.from, degree.get(edge.from) + 1);
+      degree.set(edge.to, degree.get(edge.to) + 1);
+    }
+    for (const [sym, deg] of degree.entries()) {
+      assert.ok(deg >= 2, `Security ${sym} should have >=2 connections, got ${deg}`);
+    }
+  });
+
+  it('2. Transparent +/-5% order book initialization across all 24 securities', () => {
+    const exchange = new ExchangeEngine({ dbPath: ':memory:' });
+    try {
+      for (const sym of exchange.getAllSymbols()) {
+        const dossier = exchange.getAssetDossier(sym);
+        const { bids, asks, currentPrice } = dossier.orderBook;
+        assert.equal(bids.length, 10, `${sym} should start with 10 resting bids`);
+        assert.equal(asks.length, 10, `${sym} should start with 10 resting asks`);
+
+        for (const o of [...bids, ...asks]) {
+          assert.ok(o.price > 0 && o.quantity > 0 && o.remaining > 0);
+          assert.ok(
+            Math.abs(o.pctFromPrice) <= 5.05,
+            `${sym} order ${o.orderId} at ${o.pctFromPrice}% exceeded +/-5% band`
+          );
+        }
+
+        for (let i = 1; i < bids.length; i++) {
+          assert.ok(bids[i - 1].price >= bids[i].price, `${sym} bids must be sorted descending`);
+        }
+        for (let i = 1; i < asks.length; i++) {
+          assert.ok(asks[i - 1].price <= asks[i].price, `${sym} asks must be sorted ascending`);
+        }
+        assert.ok(bids[0].price < currentPrice && asks[0].price > currentPrice);
+      }
+    } finally {
+      exchange.close();
+    }
+  });
+
+  it('3. Real-time crossing execution, balance settlement, and +/-5% band enforcement', () => {
+    const exchange = new ExchangeEngine({ dbPath: ':memory:' });
+    try {
+      const before = exchange.getAssetDossier('VRTX');
+      const bestAsk = before.orderBook.asks[0];
+      const bestBid = before.orderBook.bids[0];
+
+      // Non-crossing order outside +/-5% band must be rejected
+      assert.throws(
+        () =>
+          exchange.submitOrder({
+            accountId: 'alice',
+            symbol: 'VRTX',
+            side: 'BUY',
+            type: 'LIMIT',
+            price: roundToStep(before.market.currentPrice * 0.90, 0.01),
+            quantity: 1
+          }),
+        /outside the \+\/-5% order book band/
+      );
+
+      // Crossing BUY order at bestAsk executes immediately in real time
+      const buyRes = exchange.submitOrder({
+        accountId: 'alice',
+        symbol: 'VRTX',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: bestAsk.price,
+        quantity: 2,
+        propagate: false
+      });
+
+      assert.equal(buyRes.trades.length, 1);
+      assert.equal(buyRes.order.status, 'FILLED');
+      assert.equal(buyRes.priceAfter, bestAsk.price);
+
+      const alicePort = exchange.getPortfolio('alice');
+      const vrtxHolding = alicePort.holdings.find((h) => h.symbol === 'VRTX');
+      assert.equal(vrtxHolding.available, 2);
+      assert.equal(alicePort.cashDelta.available, roundToStep(100000 - 2 * bestAsk.price, 0.01));
+
+      // Crossing SELL order at bestBid executes immediately
+      const sellRes = exchange.submitOrder({
+        accountId: 'alice',
+        symbol: 'VRTX',
+        side: 'SELL',
+        type: 'LIMIT',
+        price: bestBid.price,
+        quantity: 1,
+        propagate: false
+      });
+      assert.equal(sellRes.trades.length, 1);
+      assert.equal(sellRes.priceAfter, bestBid.price);
+    } finally {
+      exchange.close();
+    }
+  });
+
+  it('4. Staggered 15-minute scheduler processes closest order and replaces 5% from new price', () => {
+    const exchange = new ExchangeEngine({ dbPath: ':memory:' });
+    try {
+      const scheduler = new StaggeredScheduler(exchange, { speedMultiplier: 1, epochStart: 1_000_000 });
+      const schedule = scheduler.getSchedule(1_000_000);
+      assert.equal(schedule.cycleDurationMs, CYCLE_DURATION_MS);
+      assert.equal(schedule.slotSpacingMs, 37_500);
+      assert.equal(schedule.slots.length, 24);
+
+      // Place a tight resting BUY order on OHM closer to currentPrice (42000) than any +/-0.5% seeded order
+      const tightPrice = 41950;
+      const tightBuy = exchange.submitOrder({
+        accountId: 'bob',
+        symbol: 'OHM',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: tightPrice,
+        quantity: 0.1,
+        propagate: false
+      });
+      assert.equal(tightBuy.order.status, 'OPEN');
+
+      const tickRes = scheduler.triggerSymbolNow('OHM');
+      assert.equal(tickRes.executedOrder.orderId, tightBuy.order.orderId);
+      assert.equal(tickRes.executedOrder.side, 'BUY');
+      assert.equal(tickRes.priceAfter, tightPrice);
+
+      // Replacement order must be on the same side (BUY) at exactly 5% from new price (41950 * 0.95 = 39852.5 -> 39853)
+      const expectedReplPrice = roundToStep(tightPrice * 0.95, 1.0);
+      assert.equal(tickRes.replacementOrder.side, 'BUY');
+      assert.equal(tickRes.replacementOrder.price, expectedReplPrice);
+      assert.equal(tickRes.replacementOrder.status, 'OPEN');
+    } finally {
+      exchange.close();
+    }
+  });
+
+  it('5. Interconnection contagion engine propagates commodity shocks via real order execution', () => {
+    const exchange = new ExchangeEngine({ dbPath: ':memory:' });
+    try {
+      const beforeSMRN = exchange.getAssetDossier('SMRN').market.currentPrice;
+      const beforeMGLM = exchange.getAssetDossier('MGLM').market.currentPrice;
+      const beforePHOT = exchange.getAssetDossier('PHOT').market.currentPrice;
+      const beforeCMP = exchange.getAssetDossier('CMP').market.currentPrice;
+
+      const scenarioResult = exchange.triggerScenario('pacific-grid-blackout');
+      assert.ok(scenarioResult.spillovers.length >= 6);
+
+      const afterNRG = exchange.getAssetDossier('NRG').market.currentPrice;
+      const afterSMRN = exchange.getAssetDossier('SMRN').market.currentPrice;
+      const afterMGLM = exchange.getAssetDossier('MGLM').market.currentPrice;
+      const afterPHOT = exchange.getAssetDossier('PHOT').market.currentPrice;
+      const afterCMP = exchange.getAssetDossier('CMP').market.currentPrice;
+
+      assert.ok(afterNRG > 85.0, 'NRG should rise on grid blackout');
+      assert.ok(afterSMRN > beforeSMRN, 'SMRN nuclear should rally on NRG spike');
+      assert.ok(afterMGLM < beforeMGLM, 'MGLM datacenters should fall on NRG margin squeeze');
+      assert.ok(afterPHOT > beforePHOT, 'PHOT low-power chips should rally on NRG spike');
+      assert.ok(afterCMP > beforeCMP, 'CMP compute futures should rise on higher NRG input cost');
+    } finally {
+      exchange.close();
+    }
+  });
+
+  it('6. OPEX REST API, classroom endpoints, static UI, and standalone bot integration', async () => {
+    const app = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    try {
+      const quotesRes = await fetch(`${app.url}/api/v3/currencyInfo/quotes`);
+      assert.equal(quotesRes.status, 200);
+      assert.deepEqual(await quotesRes.json(), ['Δ']);
+
+      const pricesRes = await fetch(`${app.url}/api/v3/ticker/price`);
+      const prices = await pricesRes.json();
+      assert.equal(prices.length, 24);
+
+      const depthRes = await fetch(`${app.url}/api/v3/depth?symbol=VRTX&limit=20`);
+      const depth = await depthRes.json();
+      assert.equal(depth.bids.length, 10);
+      assert.equal(depth.asks.length, 10);
+
+      // Place OPEX form-urlencoded order as student charlie
+      const form = new URLSearchParams({
+        symbol: 'ZTA',
+        side: 'BUY',
+        type: 'LIMIT',
+        quantity: '1',
+        price: depth.bids ? '2814.0' : '2814.0'
+      });
+      const orderRes = await fetch(`${app.url}/api/v3/order`, {
+        method: 'POST',
+        headers: {
+          'X-Account-Id': 'charlie',
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: form.toString()
+      });
+      assert.equal(orderRes.status, 200);
+      const orderJson = await orderRes.json();
+      assert.equal(orderJson.symbol, 'ZTA');
+      assert.equal(orderJson.status, 'FILLED');
+
+      // Check web UI serves cleanly
+      const uiRes = await fetch(`${app.url}/`);
+      assert.equal(uiRes.status, 200);
+      const html = await uiRes.text();
+      assert.ok(html.includes('0xNet'));
+
+      // Run standalone OPEX simulator bot once on VRTX
+      const { stdout } = await execFileAsync('node', [
+        path.join(rootDir, 'simulator', 'bot.mjs'),
+        '--once',
+        '--target',
+        app.url,
+        '--symbol',
+        'VRTX'
+      ]);
+      assert.ok(stdout.includes('Tick VRTX:'), `Unexpected bot stdout: ${stdout}`);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('7. OPEX Docker config & cloned opex-core verification', () => {
+    assert.ok(fs.existsSync(path.join(rootDir, 'opex-core', 'pom.xml')), 'opex-core/pom.xml must exist');
+    const prefs = fs.readFileSync(path.join(rootDir, 'opex-config', 'preferences.yml'), 'utf8');
+    const composeSim = fs.readFileSync(path.join(rootDir, 'opex-config', 'docker-compose.sim.yml'), 'utf8');
+
+    assert.ok(prefs.includes('symbol: Δ'));
+    for (const sym of ['OHM', 'ZTA', 'NRG', 'CMP', 'VRTX', 'ASTR', 'OMNI', 'QBIT']) {
+      assert.ok(prefs.includes(`leftSide: ${sym}`), `preferences.yml missing market ${sym}`);
+      assert.ok(composeSim.includes(sym), `docker-compose.sim.yml missing ${sym}`);
+    }
+    assert.ok(!composeSim.includes('_DLT'), 'docker-compose.sim.yml must not contain _DLT');
+  });
+
+  it('8. Natural 500-bar history, TradingView bundle, two-way live ticks, and klines limit=all', async () => {
+    const app = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    try {
+      const tvRes = await fetch(`${app.url}/vendor/lightweight-charts.standalone.production.js`);
+      assert.equal(tvRes.status, 200);
+
+      const dossierRes = await fetch(`${app.url}/api/sim/asset/VRTX`);
+      assert.equal(dossierRes.status, 200);
+      const dossier = await dossierRes.json();
+      assert.ok(dossier.candles15m.length >= 500, `Expected >=500 15m candles, got ${dossier.candles15m.length}`);
+      assert.ok(dossier.candles1m.length >= 500, `Expected >=500 1m candles, got ${dossier.candles1m.length}`);
+
+      // Verify natural stochastic variation (both positive & negative closes, varied wicks)
+      let upBars = 0;
+      let downBars = 0;
+      for (let i = 0; i < dossier.candles15m.length; i++) {
+        const c = dossier.candles15m[i];
+        if (i > 0) assert.ok(c.openTime > dossier.candles15m[i - 1].openTime);
+        if (c.close > c.open) upBars += 1;
+        else if (c.close < c.open) downBars += 1;
+      }
+      assert.ok(upBars > 50 && downBars > 50, `Expected natural mix of up/down bars, got up=${upBars}, down=${downBars}`);
+
+      const klinesAllRes = await fetch(`${app.url}/api/v3/klines?symbol=VRTX&interval=15m&limit=all`);
+      assert.equal(klinesAllRes.status, 200);
+      const klinesAll = await klinesAllRes.json();
+      assert.equal(klinesAll.length, dossier.candles15m.length);
+
+      // Verify 25 consecutive staggered ticks produce two-way natural price movement (no straight-line lock)
+      let tickUps = 0;
+      let tickDowns = 0;
+      for (let t = 0; t < 25; t++) {
+        const tick = app.scheduler.triggerSymbolNow('VRTX');
+        if (tick.priceAfter > tick.priceBefore) tickUps += 1;
+        else if (tick.priceAfter < tick.priceBefore) tickDowns += 1;
+      }
+      assert.ok(tickUps > 0 && tickDowns > 0, `Expected two-way live ticks, got ups=${tickUps}, downs=${tickDowns}`);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('9. CSV export endpoints return Google-Sheets-ready OHLCV + SMA data', async () => {
+    const app = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    try {
+      const csvRes = await fetch(`${app.url}/api/sim/asset/VRTX/csv?interval=15m`);
+      assert.equal(csvRes.status, 200);
+      assert.ok((csvRes.headers.get('content-type') || '').includes('text/csv'));
+      assert.ok((csvRes.headers.get('content-disposition') || '').includes('VRTX_15m_prices.csv'));
+
+      const lines = (await csvRes.text()).trim().split('\n');
+      assert.equal(lines[0], 'Timestamp,Date_UTC,Symbol,Interval,Open,High,Low,Close,Volume,SMA20,SMA50,SMA100,SMA200');
+      assert.ok(lines.length >= 501, `Expected >=501 CSV lines, got ${lines.length}`);
+
+      const lastCols = lines[lines.length - 1].split(',');
+      assert.equal(lastCols[2], 'VRTX');
+      assert.ok(Number.isFinite(Number(lastCols[7])), 'Close must be numeric');
+      assert.ok(lastCols[12] !== '' && Number.isFinite(Number(lastCols[12])), 'SMA200 must be populated on final row');
+
+      const allRes = await fetch(`${app.url}/api/sim/export/all.csv?interval=15m`);
+      assert.equal(allRes.status, 200);
+      assert.ok((allRes.headers.get('content-type') || '').includes('text/csv'));
+      const allLines = (await allRes.text()).trim().split('\n');
+      const headerCols = allLines[0].split(',');
+      assert.equal(headerCols.length, 26); // Timestamp, Date_UTC + 24 securities
+      assert.ok(allLines.length >= 501);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('10. Delta Central Bank webhook updates Treasury Bond offerings and supports buying & maturing bonds', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const hookRes = await fetch(`${app.url}/api/sim/central-bank/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          policyRate: 6.00,
+          rateDeltaBps: 175,
+          yieldCurve: { '3M': 6.05, '1Y': 6.15, '2Y': 6.25, '5Y': 6.30, '10Y': 6.35, '30Y': 6.60 },
+          propagateToMarkets: false
+        })
+      });
+      assert.equal(hookRes.status, 200);
+
+      const offerings = await (await fetch(`${app.url}/api/sim/bonds/offerings`)).json();
+      assert.equal(offerings.policyRate, 6.00);
+      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'DTB-3M').annualRatePct, 6.05);
+      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'DTB-10Y').annualRatePct, 6.35);
+
+      const buyRes = await (await fetch(`${app.url}/api/sim/bonds/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'bob' },
+        body: JSON.stringify({ seriesCode: 'DTB-1Y', principalDelta: 10000 })
+      })).json();
+      assert.equal(buyRes.ok, true);
+      assert.equal(buyRes.bond.annualRatePct, 6.15);
+
+      // Fast-forward 15 minutes to mature DTB-1Y (10m maturity) and earn 1Y * 6.15% = 615.00 Δ interest
+      const settleRes = await (await fetch(`${app.url}/api/sim/bonds/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: 'bob', advanceMs: 15 * 60_000 })
+      })).json();
+      assert.equal(settleRes.settledCount, 1);
+      assert.equal(settleRes.settled[0].settlementDelta, 10615);
+
+      const bobPort = await (await fetch(`${app.url}/api/sim/accounts/bob/portfolio`)).json();
+      assert.equal(bobPort.cashDelta.available, 100615);
+    } finally {
+      await app.close();
+    }
+  });
+});
