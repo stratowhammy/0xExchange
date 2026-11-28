@@ -71,8 +71,8 @@
           "symbol": "NRG",
           "threshold": 96,
           "severity": "HIGH",
-          "reason": "Grid Energy Futures (NRG) are already trading above 96 Δ per MWh.",
-          "editorialDirective": "Describe NRG as extending an existing power rally above 96 Δ rather than breaking out from calm levels."
+          "reason": "Grid Energy Futures (NRG) are already trading above Δ96 per MWh.",
+          "editorialDirective": "Describe NRG as extending an existing power rally above Δ96 rather than breaking out from calm levels."
         },
         {
           "id": "nrg_price_depressed",
@@ -80,7 +80,7 @@
           "symbol": "NRG",
           "threshold": 74,
           "severity": "HIGH",
-          "reason": "NRG is trading unusually low below 74 Δ, signaling ample power supply.",
+          "reason": "NRG is trading unusually low below Δ74, signaling ample power supply.",
           "editorialDirective": "Frame the forecast as a potential rebound catalyst from depressed electricity prices rather than an immediate crisis."
         }
       ],
@@ -336,8 +336,8 @@
           "symbol": "VRTX",
           "threshold": 500,
           "severity": "HIGH",
-          "reason": "VRTX is already trading below 500 Δ prior to delivery-delay reporting.",
-          "editorialDirective": "Acknowledge that VRTX has already slipped below the 500 Δ mark as traders anticipated wafer bottlenecks."
+          "reason": "VRTX is already trading below Δ500 prior to delivery-delay reporting.",
+          "editorialDirective": "Acknowledge that VRTX has already slipped below the Δ500 mark as traders anticipated wafer bottlenecks."
         },
         {
           "id": "astr_recovered_strongly",
@@ -490,7 +490,7 @@
           "symbol": "NRG",
           "threshold": 80,
           "severity": "HIGH",
-          "reason": "NRG electricity is below 80 Δ, reducing utility cost squeeze on MGLM.",
+          "reason": "NRG electricity is below Δ80, reducing utility cost squeeze on MGLM.",
           "editorialDirective": "Shift the focus from high electricity bills to the timing of Vortex chip deliveries for Megalith's new halls."
         },
         {
@@ -636,8 +636,8 @@
           "symbol": "CMP",
           "threshold": 360,
           "severity": "HIGH",
-          "reason": "CMP has already broken above 360 Δ per 100 tensor-hours.",
-          "editorialDirective": "Report CMP as pushing deeper into record territory above 360 Δ rather than just beginning its climb."
+          "reason": "CMP has already broken above Δ360 per 100 tensor-hours.",
+          "editorialDirective": "Report CMP as pushing deeper into record territory above Δ360 rather than just beginning its climb."
         },
         {
           "id": "cmp_slumping_below_290",
@@ -645,8 +645,8 @@
           "symbol": "CMP",
           "threshold": 290,
           "severity": "HIGH",
-          "reason": "CMP is trading unusually low below 290 Δ despite hardware delays.",
-          "editorialDirective": "Explain that software compression and spare GPU supply kept CMP subdued below 290 Δ before today's sudden short-covering bounce."
+          "reason": "CMP is trading unusually low below Δ290 despite hardware delays.",
+          "editorialDirective": "Explain that software compression and spare GPU supply kept CMP subdued below Δ290 before today's sudden short-covering bounce."
         }
       ],
       "headline": "Compute Futures Spike as AI Labs Scramble to Lock In Spring Server Time",
@@ -781,8 +781,8 @@
           "symbol": "ZTA",
           "threshold": 2500,
           "severity": "MEDIUM",
-          "reason": "ZTA is trading below 2,500 Δ prior to the upgrade announcement.",
-          "editorialDirective": "Describe the fee-reduction upgrade as a catalyst helping Zeta rebound from below 2,500 Δ."
+          "reason": "ZTA is trading below Δ2,500 prior to the upgrade announcement.",
+          "editorialDirective": "Describe the fee-reduction upgrade as a catalyst helping Zeta rebound from below Δ2,500."
         }
       ],
       "headline": "Zeta Foundation Activates 'Velocity' Upgrade, Trimming Smart-Contract Fees by 40%",
@@ -918,8 +918,8 @@
           "symbol": "ASTR",
           "threshold": 335,
           "severity": "MEDIUM",
-          "reason": "ASTR is already trading strongly above 335 Δ.",
-          "editorialDirective": "Frame the cleanroom restart as confirming investor optimism that already pushed ASTR above 335 Δ."
+          "reason": "ASTR is already trading strongly above Δ335.",
+          "editorialDirective": "Frame the cleanroom restart as confirming investor optimism that already pushed ASTR above Δ335."
         }
       ],
       "headline": "Aether Foundry Restores Full Cleanroom Output Ahead of Schedule, Easing Silicon Fears",
@@ -1019,7 +1019,7 @@
           "symbol": "NRG",
           "threshold": 75,
           "severity": "MEDIUM",
-          "reason": "NRG is already below 75 Δ per MWh.",
+          "reason": "NRG is already below Δ75 per MWh.",
           "editorialDirective": "Describe the weather relief as keeping NRG anchored near multi-week lows rather than triggering a sharp reversal from highs."
         }
       ],
@@ -1155,8 +1155,8 @@
           "symbol": "NRG",
           "threshold": 95,
           "severity": "MEDIUM",
-          "reason": "NRG electricity remains elevated above 95 Δ.",
-          "editorialDirective": "Emphasize that locking in dedicated nuclear power is even more urgent with NRG still above 95 Δ."
+          "reason": "NRG electricity remains elevated above Δ95.",
+          "editorialDirective": "Emphasize that locking in dedicated nuclear power is even more urgent with NRG still above Δ95."
         }
       ],
       "headline": "Megalith Locks In 20-Year Solis Nuclear Campus Lease as Chip Supply Normalizes",
@@ -1190,8 +1190,8 @@
           "symbol": "VRTX",
           "threshold": 590,
           "severity": "HIGH",
-          "reason": "VRTX is already trading above 590 Δ prior to the flagship chip launch.",
-          "editorialDirective": "Frame the launch as cementing a breakout above 590 Δ and cite VRTX's exact current price."
+          "reason": "VRTX is already trading above Δ590 prior to the flagship chip launch.",
+          "editorialDirective": "Frame the launch as cementing a breakout above Δ590 and cite VRTX's exact current price."
         },
         {
           "id": "astr_under_pressure",
@@ -1300,8 +1300,8 @@
           "symbol": "CMP",
           "threshold": 295,
           "severity": "HIGH",
-          "reason": "CMP is already below 295 Δ.",
-          "editorialDirective": "Describe CMP as settling into a comfortable equilibrium below 295 Δ rather than plunging from extreme highs."
+          "reason": "CMP is already below Δ295.",
+          "editorialDirective": "Describe CMP as settling into a comfortable equilibrium below Δ295 rather than plunging from extreme highs."
         }
       ],
       "headline": "Compute Futures Cool as Restored Wafer Output Meets 10x Model Compression Gains",

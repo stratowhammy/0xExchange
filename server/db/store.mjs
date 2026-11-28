@@ -162,6 +162,38 @@ export class ExchangeStore {
         details_json TEXT NOT NULL,
         timestamp INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS margin_positions (
+        position_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        leverage REAL NOT NULL,
+        quantity REAL NOT NULL,
+        entry_price REAL NOT NULL,
+        notional_delta REAL NOT NULL,
+        collateral_delta REAL NOT NULL,
+        borrowed_delta REAL NOT NULL,
+        borrow_rate_pct REAL NOT NULL,
+        maintenance_margin_ratio REAL NOT NULL DEFAULT 0.05,
+        liquidation_price REAL NOT NULL,
+        accrued_interest_delta REAL NOT NULL DEFAULT 0,
+        last_interest_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        close_price REAL,
+        realized_pnl_delta REAL,
+        opened_at INTEGER NOT NULL,
+        closed_at INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_margin_owner_status ON margin_positions(account_id, status);
+      CREATE INDEX IF NOT EXISTS idx_margin_symbol_status ON margin_positions(symbol, status);
+
+      CREATE TABLE IF NOT EXISTS exchange_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -180,6 +212,7 @@ export class ExchangeStore {
       DELETE FROM events_log;
       DELETE FROM treasury_bonds;
       DELETE FROM bond_transactions;
+      DELETE FROM margin_positions;
     `);
   }
 
@@ -638,5 +671,129 @@ export class ExchangeStore {
       INSERT INTO bond_transactions (bond_id, account_id, tx_type, series_code, amount_delta, rate_pct, details_json, timestamp)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(bondId, accountId, txType, seriesCode, amountDelta, ratePct, JSON.stringify(details), timestamp);
+  }
+
+  getSetting(key, defaultValue = null) {
+    const row = this.db.prepare('SELECT value FROM exchange_settings WHERE key = ?').get(String(key));
+    return row ? row.value : defaultValue;
+  }
+
+  setSetting(key, value) {
+    this.db.prepare(`
+      INSERT INTO exchange_settings (key, value, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(String(key), String(value), Date.now());
+  }
+
+  _mapMarginRow(r) {
+    if (!r) return null;
+    return {
+      positionId: r.position_id,
+      accountId: r.account_id,
+      symbol: r.symbol,
+      side: r.side,
+      leverage: Number(r.leverage),
+      quantity: Number(r.quantity),
+      entryPrice: Number(r.entry_price),
+      notionalDelta: Number(r.notional_delta),
+      collateralDelta: Number(r.collateral_delta),
+      borrowedDelta: Number(r.borrowed_delta),
+      borrowRatePct: Number(r.borrow_rate_pct),
+      maintenanceMarginRatio: Number(r.maintenance_margin_ratio),
+      liquidationPrice: Number(r.liquidation_price),
+      accruedInterestDelta: Number(r.accrued_interest_delta),
+      lastInterestAt: Number(r.last_interest_at),
+      status: r.status,
+      closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : null,
+      realizedPnlDelta: r.realized_pnl_delta !== null && r.realized_pnl_delta !== undefined ? Number(r.realized_pnl_delta) : null,
+      openedAt: Number(r.opened_at),
+      closedAt: r.closed_at !== null && r.closed_at !== undefined ? Number(r.closed_at) : null
+    };
+  }
+
+  insertMarginPosition(p) {
+    this.db.prepare(`
+      INSERT INTO margin_positions (
+        position_id, account_id, symbol, side, leverage, quantity, entry_price,
+        notional_delta, collateral_delta, borrowed_delta, borrow_rate_pct,
+        maintenance_margin_ratio, liquidation_price, accrued_interest_delta,
+        last_interest_at, status, close_price, realized_pnl_delta, opened_at, closed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      p.positionId,
+      p.accountId,
+      p.symbol,
+      p.side,
+      p.leverage,
+      p.quantity,
+      p.entryPrice,
+      p.notionalDelta,
+      p.collateralDelta,
+      p.borrowedDelta,
+      p.borrowRatePct,
+      p.maintenanceMarginRatio,
+      p.liquidationPrice,
+      p.accruedInterestDelta || 0,
+      p.lastInterestAt || p.openedAt,
+      p.status || 'OPEN',
+      p.closePrice ?? null,
+      p.realizedPnlDelta ?? null,
+      p.openedAt,
+      p.closedAt ?? null
+    );
+    return this.getMarginPosition(p.positionId);
+  }
+
+  updateMarginPosition(p) {
+    this.db.prepare(`
+      UPDATE margin_positions
+      SET borrow_rate_pct = ?,
+          liquidation_price = ?,
+          accrued_interest_delta = ?,
+          last_interest_at = ?,
+          status = ?,
+          close_price = ?,
+          realized_pnl_delta = ?,
+          closed_at = ?
+      WHERE position_id = ?
+    `).run(
+      p.borrowRatePct,
+      p.liquidationPrice,
+      p.accruedInterestDelta,
+      p.lastInterestAt,
+      p.status,
+      p.closePrice ?? null,
+      p.realizedPnlDelta ?? null,
+      p.closedAt ?? null,
+      p.positionId
+    );
+    return this.getMarginPosition(p.positionId);
+  }
+
+  getMarginPosition(positionId) {
+    return this._mapMarginRow(
+      this.db.prepare('SELECT * FROM margin_positions WHERE position_id = ?').get(String(positionId))
+    );
+  }
+
+  getOpenMarginPositions(symbol = null) {
+    const rows = symbol
+      ? this.db
+          .prepare("SELECT * FROM margin_positions WHERE status = 'OPEN' AND symbol = ? ORDER BY opened_at DESC")
+          .all(String(symbol).toUpperCase())
+      : this.db.prepare("SELECT * FROM margin_positions WHERE status = 'OPEN' ORDER BY opened_at DESC").all();
+    return rows.map((r) => this._mapMarginRow(r));
+  }
+
+  getMarginPositionsByOwner(accountId, status = null) {
+    const rows = status
+      ? this.db
+          .prepare('SELECT * FROM margin_positions WHERE account_id = ? AND status = ? ORDER BY opened_at DESC')
+          .all(String(accountId), String(status).toUpperCase())
+      : this.db
+          .prepare('SELECT * FROM margin_positions WHERE account_id = ? ORDER BY opened_at DESC LIMIT 100')
+          .all(String(accountId));
+    return rows.map((r) => this._mapMarginRow(r));
   }
 }

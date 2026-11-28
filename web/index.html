@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xExchange — Securities &amp; Commodities Exchange</title>
   <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -41,7 +41,7 @@
 
       <div class="nav-balance" id="nav-balance">
         <span class="muted">NAV:</span>
-        <strong id="header-nav-value">— Δ</strong>
+        <strong id="header-nav-value">Δ—</strong>
       </div>
     </div>
   </header>
@@ -178,6 +178,7 @@
             <div class="panel-header tabs-header">
               <div class="sub-tabs">
                 <button class="sub-tab active" data-subtab="tape">Recent Trades</button>
+                <button class="sub-tab" data-subtab="margin-positions">Margin &amp; Shorts (<span id="open-margin-count">0</span>)</button>
                 <button class="sub-tab" data-subtab="open-orders">My Open Orders (<span id="open-orders-count">0</span>)</button>
                 <button class="sub-tab" data-subtab="my-trades">My Trade History</button>
                 <button class="sub-tab" data-subtab="feed">Market Feed</button>
@@ -210,13 +211,19 @@
 
           <!-- Order Entry Ticket -->
           <div class="panel ticket-panel">
-            <div class="ticket-sides">
+            <div class="ticket-modes" role="tablist" aria-label="Trade Mode">
+              <button type="button" class="mode-btn active" data-trade-mode="SPOT">Spot</button>
+              <button type="button" class="mode-btn" data-trade-mode="MARGIN_LONG">Margin (2x–5x)</button>
+              <button type="button" class="mode-btn" data-trade-mode="SHORT">Short (1x–5x)</button>
+            </div>
+
+            <div class="ticket-sides" id="spot-sides-row">
               <button class="side-btn active buy" data-side="BUY">Buy <span class="ticket-ticker">VRTX</span></button>
               <button class="side-btn sell" data-side="SELL">Sell <span class="ticket-ticker">VRTX</span></button>
             </div>
 
             <form id="order-form" class="ticket-form">
-              <div class="form-row-inline">
+              <div class="form-row-inline" id="spot-type-row">
                 <label>Order Type</label>
                 <div class="type-toggle">
                   <button type="button" class="btn-chip active" data-type="LIMIT">LIMIT</button>
@@ -224,10 +231,18 @@
                 </div>
               </div>
 
+              <div class="form-group hidden" id="leverage-group">
+                <div class="label-row">
+                  <label for="leverage-buttons">Leverage</label>
+                  <span class="small muted" id="margin-borrow-rate-hint">Borrow: —% APY</span>
+                </div>
+                <div class="leverage-buttons" id="leverage-buttons"></div>
+              </div>
+
               <div class="form-group" id="price-input-group">
                 <div class="label-row">
                   <label for="order-price">Limit Price (Δ)</label>
-                  <span class="small muted" id="band-bounds-hint">Band: —</span>
+                  <span class="small muted" id="band-bounds-hint">Price Collar: —</span>
                 </div>
                 <input type="number" id="order-price" step="any" required />
                 <div class="quick-pcts">
@@ -249,8 +264,22 @@
 
               <div class="ticket-summary">
                 <div class="summary-line">
-                  <span>Estimated Total</span>
-                  <strong id="ticket-total">0.00 Δ</strong>
+                  <span id="ticket-total-label">Estimated Total</span>
+                  <strong id="ticket-total">Δ0.00</strong>
+                </div>
+                <div id="margin-preview-rows" class="hidden">
+                  <div class="summary-line small">
+                    <span class="muted">Required Margin (Collateral)</span>
+                    <strong id="margin-collateral-val">Δ0.00</strong>
+                  </div>
+                  <div class="summary-line small">
+                    <span class="muted">Borrowed Margin</span>
+                    <strong id="margin-borrowed-val">Δ0.00</strong>
+                  </div>
+                  <div class="summary-line small">
+                    <span class="muted">Est. Liquidation Price</span>
+                    <strong id="margin-liq-val" style="color:var(--amber);">Δ—</strong>
+                  </div>
                 </div>
                 <div class="summary-line small muted" id="ticket-execution-hint">
                   Crossing best ask/bid executes immediately.
@@ -361,13 +390,44 @@
 
         <div class="panel teacher-admin-panel">
           <div class="panel-header">
+            <h3>Central Bank Autopilot (Inflation &amp; Policy Bot)</h3>
+            <span class="badge" id="cb-autopilot-status-badge">Autopilot: OFF</span>
+          </div>
+          <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div class="inline-form">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-cb-autopilot-toggle">Enable Autopilot</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-cb-autopilot-step">Run Policy Step Now</button>
+              </div>
+              <div class="small muted" id="cb-autopilot-metrics">CPI: —% · Rate: —% · Long Borrow: —% · Short Borrow: —%</div>
+            </div>
+            <div class="cb-mode-grid">
+              <button type="button" class="cb-mode-card" data-cb-mode="HAWKISH">
+                <strong>Hawkish</strong>
+                <span class="small muted">Keep inflation low at all costs via aggressive rate hikes &amp; strong QT.</span>
+              </button>
+              <button type="button" class="cb-mode-card active" data-cb-mode="MODERATE">
+                <strong>Moderate</strong>
+                <span class="small muted">Slowly lower inflation with balanced QT and measured rate adjustments.</span>
+              </button>
+              <button type="button" class="cb-mode-card" data-cb-mode="DOVISH">
+                <strong>Dovish</strong>
+                <span class="small muted">Prioritize market &amp; GDP growth via rate cuts &amp; QE at the cost of higher inflation.</span>
+              </button>
+            </div>
+            <div class="small muted" id="cb-autopilot-last-action">No autopilot policy actions executed yet.</div>
+          </div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
             <h3>Exchange Administration &amp; API Endpoints</h3>
           </div>
           <div class="admin-flex">
             <form id="teacher-add-student-form" class="inline-form">
               <input type="text" id="new-stu-id" placeholder="Account ID (e.g. jordan)" required />
               <input type="text" id="new-stu-name" placeholder="Display Name (e.g. Jordan Lee)" required />
-              <button type="submit" class="btn btn-primary btn-sm">Create Account (100,000 Δ)</button>
+              <button type="submit" class="btn btn-primary btn-sm">Create Account (Δ100,000)</button>
             </form>
             <div class="admin-danger" style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-ghost btn-sm" id="btn-bonds-fastforward" title="Advance bond clocks by 15 minutes to test coupon accrual &amp; maturity">Fast-Forward Bonds +15m</button>
@@ -423,14 +483,14 @@
             <div class="form-group">
               <div class="label-row">
                 <label for="bond-principal-input">Principal Investment (Δ)</label>
-                <span class="small muted">Avail: <strong id="bond-cash-avail">— Δ</strong></span>
+                <span class="small muted">Avail: <strong id="bond-cash-avail">Δ—</strong></span>
               </div>
               <input type="number" id="bond-principal-input" step="100" min="100" value="5000" required />
               <div class="quick-pcts">
-                <button type="button" class="btn-mini bond-preset" data-amount="1000">1,000 Δ</button>
-                <button type="button" class="btn-mini bond-preset" data-amount="5000">5,000 Δ</button>
-                <button type="button" class="btn-mini bond-preset" data-amount="10000">10,000 Δ</button>
-                <button type="button" class="btn-mini bond-preset" data-amount="25000">25,000 Δ</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="1000">Δ1,000</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="5000">Δ5,000</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="10000">Δ10,000</button>
+                <button type="button" class="btn-mini bond-preset" data-amount="25000">Δ25,000</button>
               </div>
             </div>
             <div class="ticket-summary" id="bond-payout-preview"></div>
@@ -487,13 +547,13 @@
         <input type="text" id="modal-stu-id" placeholder="e.g. maya" required />
         <label>Full Name</label>
         <input type="text" id="modal-stu-name" placeholder="e.g. Maya Lin" required />
-        <p class="small muted">Initial funded balance: <strong>100,000.00 Δ</strong>.</p>
+        <p class="small muted">Initial funded balance: <strong>Δ100,000.00</strong>.</p>
         <button type="submit" class="btn btn-primary btn-block">Create Account &amp; Switch</button>
       </form>
     </div>
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=10" type="module"></script>
+  <script src="/app.js?v=11" type="module"></script>
 </body>
 </html>

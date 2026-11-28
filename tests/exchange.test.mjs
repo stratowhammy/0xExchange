@@ -392,4 +392,185 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await app.close();
     }
   });
+
+  it('11. Central Bank Autopilot (Hawkish/Moderate/Dovish), inflation-driven borrow rates, and OHM/ZTA/NRG/CMP inflation corollary', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const beforePolicy = await (await fetch(`${app.url}/api/sim/central-bank/state`)).json();
+      const beforeOhm = app.exchange.getAssetDossier('OHM').market.currentPrice;
+      const beforeZta = app.exchange.getAssetDossier('ZTA').market.currentPrice;
+      const beforeNrg = app.exchange.getAssetDossier('NRG').market.currentPrice;
+      const beforeCmp = app.exchange.getAssetDossier('CMP').market.currentPrice;
+
+      // Enable DOVISH autopilot -> prioritizes growth at cost of higher inflation
+      const setDovish = await (
+        await fetch(`${app.url}/api/sim/central-bank/autopilot`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: true, mode: 'DOVISH' })
+        })
+      ).json();
+      assert.equal(setDovish.autopilot.enabled, true);
+      assert.equal(setDovish.autopilot.mode, 'DOVISH');
+
+      const dovishStep = await (
+        await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, { method: 'POST', body: '{}' })
+      ).json();
+      assert.ok(dovishStep.policy.policyRate < beforePolicy.policyRate, 'Dovish should cut policy rate');
+      assert.ok(dovishStep.policy.inflationCpi > beforePolicy.inflationCpi, 'Dovish should increase inflation');
+      assert.ok(
+        dovishStep.policy.borrowRates.longBorrowRatePct > beforePolicy.borrowRates.longBorrowRatePct,
+        'Higher inflation must increase margin borrow rate'
+      );
+      assert.ok(
+        dovishStep.policy.borrowRates.shortBorrowRatePct > beforePolicy.borrowRates.shortBorrowRatePct,
+        'Higher inflation must increase short borrow rate'
+      );
+
+      // Inflation must have positive corollary effect on OHM, ZTA, NRG, and CMP
+      assert.ok(app.exchange.getAssetDossier('OHM').market.currentPrice > beforeOhm, 'OHM should rise with inflation');
+      assert.ok(app.exchange.getAssetDossier('ZTA').market.currentPrice > beforeZta, 'ZTA should rise with inflation');
+      assert.ok(app.exchange.getAssetDossier('NRG').market.currentPrice > beforeNrg, 'NRG should rise with inflation');
+      assert.ok(app.exchange.getAssetDossier('CMP').market.currentPrice > beforeCmp, 'CMP should rise with inflation');
+
+      // Switch to HAWKISH -> aggressively hikes rates and lowers inflation
+      const hawkBeforeCpi = dovishStep.policy.inflationCpi;
+      const hawkBeforeRate = dovishStep.policy.policyRate;
+      const hawkStep = await (
+        await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'HAWKISH' })
+        })
+      ).json();
+      assert.ok(hawkStep.policy.policyRate >= hawkBeforeRate + 0.5, 'Hawkish should aggressively hike rate');
+      assert.ok(hawkStep.policy.inflationCpi < hawkBeforeCpi, 'Hawkish should bring inflation down');
+
+      // Switch to MODERATE -> measured QT & smaller rate adjustment
+      const modBeforeCpi = hawkStep.policy.inflationCpi;
+      const modStep = await (
+        await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'MODERATE' })
+        })
+      ).json();
+      assert.ok(modStep.policy.inflationCpi < modBeforeCpi, 'Moderate should gradually lower inflation');
+      assert.ok(Math.abs(modStep.rateDeltaBps) <= 25, 'Moderate should use measured rate steps');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('12. Margin trading (2x-5x), short selling (1x-5x), size-adjusted liquidation prices, and auto-liquidation', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      // 1x Long rejected (must be 2x-5x)
+      const badLong = await fetch(`${app.url}/api/sim/margin/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+        body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 1, quantity: 10 })
+      });
+      assert.equal(badLong.status, 400);
+
+      // Compare 2x vs 5x Long liquidation prices and size-tier adjustment
+      const prev2xSmall = await (
+        await fetch(`${app.url}/api/sim/margin/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 2, quantity: 10 })
+        })
+      ).json();
+      const prev5xSmall = await (
+        await fetch(`${app.url}/api/sim/margin/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 5, quantity: 10 })
+        })
+      ).json();
+      const prev5xLarge = await (
+        await fetch(`${app.url}/api/sim/margin/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 5, quantity: 200 })
+        })
+      ).json();
+      assert.ok(prev5xSmall.liquidationPrice > prev2xSmall.liquidationPrice, '5x Long must have tighter liq price than 2x Long');
+      assert.ok(prev5xLarge.liquidationPrice > prev5xSmall.liquidationPrice, 'Larger leveraged position must carry tighter maintenance margin / liq price');
+
+      // Compare 1x Short vs 5x Short liquidation prices
+      const prev1xShort = await (
+        await fetch(`${app.url}/api/sim/margin/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'SHORT', leverage: 1, quantity: 10 })
+        })
+      ).json();
+      const prev5xShort = await (
+        await fetch(`${app.url}/api/sim/margin/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'SHORT', leverage: 5, quantity: 10 })
+        })
+      ).json();
+      assert.ok(prev1xShort.liquidationPrice > prev1xShort.entryPrice, 'Short liq price must sit above entry');
+      assert.ok(prev5xShort.liquidationPrice < prev1xShort.liquidationPrice, '5x Short must have tighter liq price than 1x Short');
+
+      // Open 5x Long for alice & 5x Short for bob on VRTX
+      const openLong = await (
+        await fetch(`${app.url}/api/sim/margin/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 5, quantity: 20 })
+        })
+      ).json();
+      assert.equal(openLong.ok, true);
+      assert.equal(openLong.position.side, 'LONG');
+      assert.equal(openLong.position.leverage, 5);
+
+      const openShort = await (
+        await fetch(`${app.url}/api/sim/margin/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'bob' },
+          body: JSON.stringify({ symbol: 'VRTX', side: 'SHORT', leverage: 5, quantity: 20 })
+        })
+      ).json();
+      assert.equal(openShort.ok, true);
+      assert.equal(openShort.position.side, 'SHORT');
+      assert.equal(openShort.position.leverage, 5);
+
+      // Crash VRTX below alice's 5x Long liquidation price -> auto-liquidates alice, bob profits!
+      const st = app.exchange.marketStates.get('VRTX');
+      st.currentPrice = openLong.position.liquidationPrice - 1;
+      app.exchange.store.upsertMarketState(st);
+      const liqs = app.exchange.margin.checkLiquidations('VRTX');
+      assert.equal(liqs.length, 1);
+      assert.equal(liqs[0].position.positionId, openLong.position.positionId);
+      assert.equal(liqs[0].position.status, 'LIQUIDATED');
+
+      // Bob covers profitable 5x short and realizes positive P&L
+      const closeShort = await (
+        await fetch(`${app.url}/api/sim/margin/close`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'bob' },
+          body: JSON.stringify({ positionId: openShort.position.positionId })
+        })
+      ).json();
+      assert.equal(closeShort.ok, true);
+      assert.equal(closeShort.position.status, 'CLOSED');
+      assert.ok(closeShort.realizedPnlDelta > 0, 'Short seller must profit when price crashes');
+    } finally {
+      await app.close();
+    }
+  });
 });

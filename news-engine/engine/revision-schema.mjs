@@ -50,7 +50,7 @@ export function evaluateRevisionConditions(queuedStory, marketSnapshot) {
           severity: cond.severity || 'MEDIUM',
           reason: cond.reason,
           observedValue: Number(asset.currentPrice.toFixed(2)),
-          expectedRule: `${sym} price > ${cond.threshold} Δ`,
+          expectedRule: `${sym} price > Δ${cond.threshold}`,
           editorialDirective: cond.editorialDirective
         });
       }
@@ -63,7 +63,7 @@ export function evaluateRevisionConditions(queuedStory, marketSnapshot) {
           severity: cond.severity || 'MEDIUM',
           reason: cond.reason,
           observedValue: Number(asset.currentPrice.toFixed(2)),
-          expectedRule: `${sym} price < ${cond.threshold} Δ`,
+          expectedRule: `${sym} price < Δ${cond.threshold}`,
           editorialDirective: cond.editorialDirective
         });
       }
@@ -164,9 +164,9 @@ export function evaluateRevisionConditions(queuedStory, marketSnapshot) {
         symbol: story.targetSymbol,
         severity: 'HIGH',
         reason: `${story.targetSymbol} has shifted ${targetPct >= 0 ? '+' : ''}${targetPct}% from its baseline price.`,
-        observedValue: `${targetAsset.currentPrice.toFixed(2)} Δ (${targetPct >= 0 ? '+' : ''}${targetPct}%)`,
+        observedValue: `Δ${targetAsset.currentPrice.toFixed(2)} (${targetPct >= 0 ? '+' : ''}${targetPct}%)`,
         expectedRule: `|${story.targetSymbol} baseline move| >= 15%`,
-        editorialDirective: `Update price references and tone to reflect ${story.targetSymbol}'s live price of ${targetAsset.currentPrice.toFixed(2)} Δ.`
+        editorialDirective: `Update price references and tone to reflect ${story.targetSymbol}'s live price of Δ${targetAsset.currentPrice.toFixed(2)}.`
       });
     }
   }

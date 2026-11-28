@@ -40,7 +40,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-real1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-margin1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
@@ -235,6 +235,48 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       }
 
       return sendJson(res, 200, schedule);
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/margin/rates') {
+      return sendJson(res, 200, exchange.margin.getBorrowRates());
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/margin/positions') {
+      const accountId = req.headers['x-account-id'] || urlObj.searchParams.get('accountId') || 'alice';
+      return sendJson(res, 200, exchange.margin.getPortfolioMargin(accountId));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/margin/preview') {
+      const params = await parseRequestParams(req, urlObj);
+      return sendJson(res, 200, exchange.margin.previewPosition({
+        symbol: params.symbol,
+        side: params.side,
+        leverage: Number(params.leverage),
+        quantity: Number(params.quantity)
+      }));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/margin/open') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const result = exchange.margin.openPosition({
+        accountId,
+        symbol: params.symbol,
+        side: params.side,
+        leverage: Number(params.leverage),
+        quantity: Number(params.quantity)
+      });
+      return sendJson(res, 201, { ok: true, ...result });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/margin/close') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const result = exchange.margin.closePosition({
+        accountId,
+        positionId: params.positionId
+      });
+      return sendJson(res, 200, { ok: true, ...result });
     }
 
     if (method === 'POST' && pathname === '/api/sim/teacher/reset') {

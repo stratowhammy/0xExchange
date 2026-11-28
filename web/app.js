@@ -1,9 +1,11 @@
-const UI_VERSION = '2026-11-28-real1';
+const UI_VERSION = '2026-11-28-margin1';
 
 const state = {
   activeView: 'trade',
   activeSymbol: 'VRTX',
   activeAccountId: 'alice',
+  tradeMode: 'SPOT', // SPOT | MARGIN_LONG | SHORT
+  marginLeverage: 2,
   orderSide: 'BUY',
   orderType: 'LIMIT',
   chartInterval: '15m',
@@ -46,6 +48,25 @@ function stepDecimals(step) {
 function fmtPrice(val, asset) {
   const dec = asset ? stepDecimals(asset.pricePrecision) : 2;
   return fmtNum(val, dec);
+}
+
+function fmtDelta(val, decimals = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 'Δ—';
+  const sign = n < 0 ? '-' : '';
+  return `${sign}Δ${fmtNum(Math.abs(n), decimals)}`;
+}
+
+function fmtSignedDelta(val, decimals = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 'Δ—';
+  const sign = n >= 0 ? '+' : '-';
+  return `${sign}Δ${fmtNum(Math.abs(n), decimals)}`;
+}
+
+function fmtDeltaPrice(val, asset) {
+  const dec = asset ? stepDecimals(asset.pricePrecision) : 2;
+  return fmtDelta(val, dec);
 }
 
 function fmtCountdown(ms) {
@@ -111,11 +132,17 @@ async function loadActiveAsset() {
 
 async function loadPortfolio() {
   state.portfolio = await api(`/api/sim/accounts/${encodeURIComponent(state.activeAccountId)}/portfolio`);
-  $('header-nav-value').textContent = `${fmtNum(state.portfolio.netAssetValueDelta, 2)} Δ`;
+  $('header-nav-value').textContent = fmtDelta(state.portfolio.netAssetValueDelta, 2);
   syncTicketAvailable();
   if (state.activeView === 'portfolio') renderPortfolioView();
   if (state.activeView === 'bonds') renderBondsView();
-  if (state.activeSubTab === 'open-orders' || state.activeSubTab === 'my-trades') renderActivityTab();
+  if (
+    state.activeSubTab === 'open-orders' ||
+    state.activeSubTab === 'my-trades' ||
+    state.activeSubTab === 'margin-positions'
+  ) {
+    renderActivityTab();
+  }
 }
 
 async function loadCentralBankAndBonds(refresh = false) {
@@ -126,8 +153,10 @@ async function loadCentralBankAndBonds(refresh = false) {
   state.centralBank = cbState;
   state.bondOfferings = offerData.offerings || cbState.offerings || [];
   renderTopBenchmarks();
+  recalcTicketTotal();
   if (state.activeView === 'bonds') renderBondsView();
   if (state.activeView === 'central-bank') renderCentralBankView();
+  if (state.activeView === 'teacher') renderTeacherView();
 }
 
 async function loadEvents() {
@@ -189,7 +218,7 @@ function renderTopBenchmarks() {
       return `
         <div class="bench-pill" data-jump-symbol="${m.symbol}">
           <span class="bench-sym">${m.symbol}</span>
-          <span class="mono">${fmtPrice(m.currentPrice, m)} Δ</span>
+          <span class="mono">${fmtDeltaPrice(m.currentPrice, m)}</span>
           <span class="${cls} mono">${sign}${m.changePct.toFixed(2)}%</span>
         </div>
       `;
@@ -234,7 +263,7 @@ function renderWatchlist() {
             <div class="small muted">${m.name}</div>
           </div>
           <div class="watch-right">
-            <div>${fmtPrice(m.currentPrice, m)}</div>
+            <div>${fmtDeltaPrice(m.currentPrice, m)}</div>
             <div class="small ${cls}">${sign}${m.changePct.toFixed(2)}%</div>
           </div>
         </div>
@@ -255,14 +284,14 @@ function renderActiveAsset() {
   $('active-sector').textContent = asset.sector;
   $('active-name').textContent = asset.name;
   $('active-tagline').textContent = asset.tagline;
-  $('active-price').textContent = `${fmtPrice(market.currentPrice, asset)} Δ`;
+  $('active-price').textContent = fmtDeltaPrice(market.currentPrice, asset);
 
   const chgEl = $('active-change');
   const sign = market.changePct >= 0 ? '+' : '';
   chgEl.textContent = `${sign}${market.changePct.toFixed(2)}%`;
   chgEl.className = `stat-value ${market.changePct >= 0 ? 'up' : 'down'}`;
 
-  $('active-highlow').textContent = `${fmtPrice(market.highPrice, asset)} / ${fmtPrice(market.lowPrice, asset)}`;
+  $('active-highlow').textContent = `${fmtDeltaPrice(market.highPrice, asset)} / ${fmtDeltaPrice(market.lowPrice, asset)}`;
   $('active-volume').textContent = `${fmtNum(market.volume24h, stepDecimals(asset.qtyPrecision))} ${asset.symbol}`;
 
   const msLeft = market.nextTickAt ? Math.max(0, market.nextTickAt - Date.now()) : market.msUntilTick;
@@ -291,9 +320,9 @@ function renderOrderBook() {
       return `
         <div class="ob-row ask" data-ob-price="${o.price}">
           <div class="ob-depth-bar" style="width:${pctBar}%"></div>
-          <span class="down">${fmtPrice(o.price, asset)}</span>
+          <span class="down">${fmtDeltaPrice(o.price, asset)}</span>
           <span>${fmtNum(o.remaining, stepDecimals(asset.qtyPrecision))}</span>
-          <span>${fmtNum(o.totalDelta, 2)}</span>
+          <span>${fmtDelta(o.totalDelta, 2)}</span>
           <span class="muted">${o.pctFromPrice >= 0 ? '+' : ''}${o.pctFromPrice.toFixed(1)}%</span>
         </div>
       `;
@@ -306,16 +335,16 @@ function renderOrderBook() {
       return `
         <div class="ob-row bid" data-ob-price="${o.price}">
           <div class="ob-depth-bar" style="width:${pctBar}%"></div>
-          <span class="up">${fmtPrice(o.price, asset)}</span>
+          <span class="up">${fmtDeltaPrice(o.price, asset)}</span>
           <span>${fmtNum(o.remaining, stepDecimals(asset.qtyPrecision))}</span>
-          <span>${fmtNum(o.totalDelta, 2)}</span>
+          <span>${fmtDelta(o.totalDelta, 2)}</span>
           <span class="muted">${o.pctFromPrice >= 0 ? '+' : ''}${o.pctFromPrice.toFixed(1)}%</span>
         </div>
       `;
     })
     .join('');
 
-  $('ob-mid-price').textContent = `${fmtPrice(mid, asset)} Δ`;
+  $('ob-mid-price').textContent = fmtDeltaPrice(mid, asset);
   const bestAsk = orderBook.asks[0]?.price;
   const bestBid = orderBook.bids[0]?.price;
   if (bestAsk && bestBid) {
@@ -605,6 +634,75 @@ function renderActivityTab() {
   const container = $('activity-body');
   if (state.portfolio) {
     $('open-orders-count').textContent = state.portfolio.openOrders.length;
+    const mCountEl = $('open-margin-count');
+    if (mCountEl) mCountEl.textContent = (state.portfolio.openMarginPositions || []).length;
+  }
+
+  if (state.activeSubTab === 'margin-positions') {
+    const positions = state.portfolio?.openMarginPositions || [];
+    if (positions.length === 0) {
+      container.innerHTML = '<div class="muted">No open leveraged margin or short positions. Switch the order ticket to Margin (2x–5x) or Short (1x–5x) to open one.</div>';
+      return;
+    }
+    container.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Position</th>
+            <th>Qty</th>
+            <th>Entry</th>
+            <th>Mark</th>
+            <th>Liq. Price</th>
+            <th>Collateral</th>
+            <th>Borrow APY</th>
+            <th>Unrealized P&amp;L</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${positions
+            .map(
+              (p) => `
+              <tr>
+                <td><strong>${p.symbol}</strong></td>
+                <td class="${p.side === 'LONG' ? 'up' : 'down'}"><strong>${p.side} ${p.leverage}x</strong></td>
+                <td class="mono">${p.quantity}</td>
+                <td class="mono">${fmtDelta(p.entryPrice, 2)}</td>
+                <td class="mono">${fmtDelta(p.markPrice, 2)}</td>
+                <td class="mono" style="color:var(--amber);"><strong>${fmtDelta(p.liquidationPrice, 2)}</strong></td>
+                <td class="mono">${fmtDelta(p.collateralDelta, 2)}</td>
+                <td class="mono">${Number(p.liveBorrowRatePct ?? p.borrowRatePct).toFixed(2)}%</td>
+                <td class="mono ${p.unrealizedPnlDelta >= 0 ? 'up' : 'down'}">${fmtSignedDelta(p.unrealizedPnlDelta, 2)} (${p.roePct >= 0 ? '+' : ''}${p.roePct.toFixed(1)}%)</td>
+                <td><button class="btn btn-danger btn-sm" data-close-margin="${p.positionId}">${p.side === 'SHORT' ? 'Cover' : 'Close'}</button></td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+    container.querySelectorAll('[data-close-margin]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          btn.disabled = true;
+          const res = await api('/api/sim/margin/close', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ positionId: btn.dataset.closeMargin })
+          });
+          showToast(
+            `Closed ${res.position.side} ${res.position.leverage}x ${res.position.symbol} (${fmtSignedDelta(res.realizedPnlDelta, 2)})`,
+            res.realizedPnlDelta >= 0 ? 'success' : 'info'
+          );
+          await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio()]);
+        } catch (err) {
+          showToast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+    return;
   }
 
   if (state.activeSubTab === 'tape') {
@@ -616,16 +714,16 @@ function renderActivityTab() {
     const formatParty = (id) => (id === 'MARKET_MAKER' ? 'Liquidity Desk' : id);
     container.innerHTML = `
       <table>
-        <thead><tr><th>Time</th><th>Price (Δ)</th><th>Qty</th><th>Total (Δ)</th><th>Buyer</th><th>Seller</th></tr></thead>
+        <thead><tr><th>Time</th><th>Price</th><th>Qty</th><th>Total</th><th>Buyer</th><th>Seller</th></tr></thead>
         <tbody>
           ${trades
             .map(
               (t) => `
               <tr>
                 <td class="mono muted">${new Date(t.timestamp).toLocaleTimeString()}</td>
-                <td class="mono ${t.isMakerBuyer ? 'down' : 'up'}">${fmtPrice(t.price, state.dossier.asset)}</td>
+                <td class="mono ${t.isMakerBuyer ? 'down' : 'up'}">${fmtDeltaPrice(t.price, state.dossier.asset)}</td>
                 <td class="mono">${fmtNum(t.quantity, stepDecimals(state.dossier.asset.qtyPrecision))}</td>
-                <td class="mono">${fmtNum(t.quoteQuantity, 2)}</td>
+                <td class="mono">${fmtDelta(t.quoteQuantity, 2)}</td>
                 <td>${formatParty(t.buyerId)}</td>
                 <td>${formatParty(t.sellerId)}</td>
               </tr>`
@@ -728,7 +826,7 @@ function syncTicketBounds() {
   const dec = stepDecimals(asset.pricePrecision);
   const minP = (market.currentPrice * 0.95).toFixed(dec);
   const maxP = (market.currentPrice * 1.05).toFixed(dec);
-  $('band-bounds-hint').textContent = `Price Collar: ${minP}–${maxP}`;
+  $('band-bounds-hint').textContent = `Price Collar: Δ${minP}–Δ${maxP}`;
 
   const priceInput = $('order-price');
   if (!priceInput.value || priceInput.dataset.symbol !== asset.symbol) {
@@ -740,11 +838,62 @@ function syncTicketBounds() {
   recalcTicketTotal();
 }
 
+function getClientMaintenanceMarginRatio(notional) {
+  if (notional > 300000) return 0.08;
+  if (notional > 150000) return 0.07;
+  if (notional > 50000) return 0.06;
+  return 0.05;
+}
+
+function renderLeverageButtons() {
+  const wrap = $('leverage-buttons');
+  if (!wrap) return;
+  const levels = state.tradeMode === 'SHORT' ? [1, 2, 3, 4, 5] : [2, 3, 4, 5];
+  if (!levels.includes(state.marginLeverage)) {
+    state.marginLeverage = levels[0];
+  }
+  wrap.style.gridTemplateColumns = `repeat(${levels.length}, 1fr)`;
+  wrap.innerHTML = levels
+    .map(
+      (lv) =>
+        `<button type="button" class="lev-btn ${lv === state.marginLeverage ? 'active' : ''}" data-lev="${lv}">${lv}x</button>`
+    )
+    .join('');
+  wrap.querySelectorAll('[data-lev]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.marginLeverage = Number(btn.dataset.lev);
+      renderLeverageButtons();
+      updateTicketButtonText();
+      recalcTicketTotal();
+    });
+  });
+}
+
+function syncTradeModeUi() {
+  const isSpot = state.tradeMode === 'SPOT';
+  document.querySelectorAll('[data-trade-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tradeMode === state.tradeMode);
+  });
+  $('spot-sides-row')?.classList.toggle('hidden', !isSpot);
+  $('spot-type-row')?.classList.toggle('hidden', !isSpot);
+  $('leverage-group')?.classList.toggle('hidden', isSpot);
+  $('margin-preview-rows')?.classList.toggle('hidden', isSpot);
+  $('price-input-group')?.classList.toggle('hidden', !isSpot || state.orderType === 'MARKET');
+  $('order-price').required = isSpot && state.orderType === 'LIMIT';
+
+  if (!isSpot) {
+    renderLeverageButtons();
+  }
+  updateTicketButtonText();
+  syncTicketAvailable();
+  recalcTicketTotal();
+}
+
 function syncTicketAvailable() {
   if (!state.portfolio || !state.dossier) return;
   const sym = state.dossier.asset.symbol;
-  if (state.orderSide === 'BUY') {
-    $('ticket-available').textContent = `${fmtNum(state.portfolio.cashDelta.available, 2)} Δ`;
+  if (state.tradeMode !== 'SPOT' || state.orderSide === 'BUY') {
+    $('ticket-available').textContent = fmtDelta(state.portfolio.cashDelta.available, 2);
   } else {
     const h = state.portfolio.holdings.find((x) => x.symbol === sym);
     $('ticket-available').textContent = `${h ? h.available : 0} ${sym}`;
@@ -753,17 +902,64 @@ function syncTicketAvailable() {
 
 function updateTicketButtonText() {
   const btn = $('btn-submit-order');
-  btn.textContent = `${state.orderSide === 'BUY' ? 'Place Buy' : 'Place Sell'} ${state.activeSymbol} Order`;
-  btn.className = `btn btn-block ${state.orderSide === 'BUY' ? 'btn-buy' : 'btn-sell'}`;
+  if (state.tradeMode === 'MARGIN_LONG') {
+    btn.textContent = `Open ${state.marginLeverage}x Margin Long ${state.activeSymbol}`;
+    btn.className = 'btn btn-block btn-buy';
+  } else if (state.tradeMode === 'SHORT') {
+    btn.textContent = `Open ${state.marginLeverage}x Short Sell ${state.activeSymbol}`;
+    btn.className = 'btn btn-block btn-sell';
+  } else {
+    btn.textContent = `${state.orderSide === 'BUY' ? 'Place Buy' : 'Place Sell'} ${state.activeSymbol} Order`;
+    btn.className = `btn btn-block ${state.orderSide === 'BUY' ? 'btn-buy' : 'btn-sell'}`;
+  }
 }
 
 function recalcTicketTotal() {
   const qty = Number($('order-qty').value || 0);
-  const price =
-    state.orderType === 'MARKET'
-      ? state.dossier?.market?.currentPrice || 0
-      : Number($('order-price').value || 0);
-  $('ticket-total').textContent = `${fmtNum(qty * price, 2)} Δ`;
+  const markPrice = state.dossier?.market?.currentPrice || 0;
+  const asset = state.dossier?.asset;
+
+  if (state.tradeMode === 'SPOT') {
+    const price = state.orderType === 'MARKET' ? markPrice : Number($('order-price').value || 0);
+    if ($('ticket-total-label')) $('ticket-total-label').textContent = 'Estimated Total';
+    $('ticket-total').textContent = fmtDelta(qty * price, 2);
+    $('ticket-execution-hint').textContent = 'Crossing best ask/bid executes immediately.';
+    return;
+  }
+
+  const lev = state.marginLeverage;
+  const notional = qty * markPrice;
+  const collateral = lev > 0 ? notional / lev : notional;
+  const isLong = state.tradeMode === 'MARGIN_LONG';
+  const borrowed = isLong ? Math.max(0, notional - collateral) : notional;
+  const mmr = getClientMaintenanceMarginRatio(notional);
+  const liqPrice = markPrice > 0
+    ? Math.max(
+        asset?.pricePrecision || 0.01,
+        isLong ? markPrice * (1 - 1 / lev + mmr) : markPrice * (1 + 1 / lev - mmr)
+      )
+    : 0;
+  const rates = state.centralBank?.borrowRates || state.portfolio?.borrowRates || {
+    inflationCpi: 3.4,
+    longBorrowRatePct: 6.76,
+    shortBorrowRatePct: 7.94
+  };
+  const borrowApy = isLong ? rates.longBorrowRatePct : rates.shortBorrowRatePct;
+
+  if ($('ticket-total-label')) $('ticket-total-label').textContent = 'Position Size (Notional)';
+  $('ticket-total').textContent = fmtDelta(notional, 2);
+  if ($('margin-collateral-val')) $('margin-collateral-val').textContent = fmtDelta(collateral, 2);
+  if ($('margin-borrowed-val')) $('margin-borrowed-val').textContent = fmtDelta(borrowed, 2);
+  if ($('margin-liq-val')) {
+    const distPct = markPrice > 0 ? (((liqPrice - markPrice) / markPrice) * 100).toFixed(1) : '0.0';
+    $('margin-liq-val').textContent = `${fmtDeltaPrice(liqPrice, asset)} (${Number(distPct) >= 0 ? '+' : ''}${distPct}%)`;
+  }
+  if ($('margin-borrow-rate-hint')) {
+    $('margin-borrow-rate-hint').textContent = `Borrow: ${Number(borrowApy).toFixed(2)}% APY (CPI ${Number(rates.inflationCpi).toFixed(2)}%)`;
+  }
+  $('ticket-execution-hint').textContent = isLong
+    ? `Auto-liquidates if price falls to ${fmtDeltaPrice(liqPrice, asset)} (${Math.round(mmr * 100)}% maint. margin).`
+    : `Auto-liquidates if price rises to ${fmtDeltaPrice(liqPrice, asset)} (${Math.round(mmr * 100)}% maint. margin).`;
 }
 
 // ---- Dossiers View ----
@@ -789,7 +985,7 @@ function renderDossierCatalog(selectedSymbol = state.activeSymbol) {
     .map((item) => {
       const isFiat = Boolean(item.isFiat);
       const isActive = item.symbol === selectedSymbol ? 'active' : '';
-      const priceText = isFiat ? '1.00 Δ (Fixed)' : `${fmtPrice(item.currentPrice, item)} Δ`;
+      const priceText = isFiat ? 'Δ1.00 (Fixed)' : fmtDeltaPrice(item.currentPrice, item);
       const chg = isFiat
         ? '<span class="badge badge-band">Settlement Unit</span>'
         : `<span class="${item.changePct >= 0 ? 'up' : 'down'} mono">${item.changePct >= 0 ? '+' : ''}${item.changePct.toFixed(2)}%</span>`;
@@ -825,7 +1021,7 @@ async function renderDossierDetail(symbol) {
     detailEl.innerHTML = `
       <h3>Δ — ${f.name}</h3>
       <span class="badge badge-band">${f.category}</span>
-      <p style="margin-top:10px;"><strong>Settlement Unit:</strong> 1.00 Δ (Exchange Unit of Account)</p>
+      <p style="margin-top:10px;"><strong>Settlement Unit:</strong> Δ1.00 (Exchange Unit of Account)</p>
       <p>${f.backstory.replace(/\n\n/g, '</p><p>')}</p>
     `;
     return;
@@ -844,7 +1040,7 @@ async function renderDossierDetail(symbol) {
     </div>
     <div class="small muted" style="margin:4px 0 8px;">${a.category} · ${a.sector} · ${a.marketCapTier}</div>
     <div class="mono" style="font-size:16px;font-weight:700;margin-bottom:8px;">
-      ${fmtPrice(m.currentPrice, a)} Δ
+      ${fmtDeltaPrice(m.currentPrice, a)}
       <span class="${m.changePct >= 0 ? 'up' : 'down'} small">(${m.changePct >= 0 ? '+' : ''}${m.changePct.toFixed(2)}%)</span>
     </div>
     <div class="small muted"><strong>CEO:</strong> ${a.ceo} · <strong>HQ:</strong> ${a.headquarters} · <strong>Founded:</strong> ${a.foundedYear}</div>
@@ -974,7 +1170,7 @@ function renderInterconnectionMap() {
       <h3 style="margin:0;">${focus} — ${node?.name || ''}</h3>
       <button class="btn btn-primary btn-sm" id="map-trade-focus">Trade ${focus}</button>
     </div>
-    <p class="small muted">${node?.sector || ''} · Current: ${node?.currentPrice || '—'} Δ</p>
+    <p class="small muted">${node?.sector || ''} · Current: ${node ? fmtDelta(node.currentPrice, 2) : 'Δ—'}</p>
     <h4>If ${focus} Moves +4.0%, Predicted 1st-Hop Ripples:</h4>
     <table>
       <thead><tr><th>Target</th><th>Weight</th><th>Predicted</th><th>Mechanism</th></tr></thead>
@@ -1033,27 +1229,53 @@ function renderPortfolioView() {
   $('port-kpis').innerHTML = `
     <div class="kpi-card">
       <div class="stat-label">Net Asset Value</div>
-      <div class="stat-value">${fmtNum(p.netAssetValueDelta, 2)} Δ</div>
+      <div class="stat-value">${fmtDelta(p.netAssetValueDelta, 2)}</div>
     </div>
     <div class="kpi-card">
-      <div class="stat-label">Cash (Δ Avail / Locked)</div>
-      <div class="stat-value">${fmtNum(p.cashDelta.available, 2)} / ${fmtNum(p.cashDelta.locked, 2)}</div>
+      <div class="stat-label">Cash (Avail / Locked)</div>
+      <div class="stat-value">${fmtDelta(p.cashDelta.available, 2)} / ${fmtDelta(p.cashDelta.locked, 2)}</div>
     </div>
     <div class="kpi-card">
-      <div class="stat-label">Equities &amp; Bonds (Δ)</div>
-      <div class="stat-value">${fmtNum(p.holdingsValueDelta, 2)} / ${fmtNum(p.bondsValueDelta || 0, 2)}</div>
+      <div class="stat-label">Equities / Margin / Bonds</div>
+      <div class="stat-value">${fmtDelta(p.holdingsValueDelta, 2)} / ${fmtDelta(p.marginEquityDelta || 0, 2)} / ${fmtDelta(p.bondsValueDelta || 0, 2)}</div>
     </div>
     <div class="kpi-card">
-      <div class="stat-label">Total P&amp;L vs 100k Δ</div>
-      <div class="stat-value ${p.pnlDelta >= 0 ? 'up' : 'down'}">${pnlSign}${fmtNum(p.pnlDelta, 2)} Δ</div>
+      <div class="stat-label">Total P&amp;L vs Δ100k</div>
+      <div class="stat-value ${p.pnlDelta >= 0 ? 'up' : 'down'}">${fmtSignedDelta(p.pnlDelta, 2)}</div>
     </div>
   `;
+
+  const openMargins = p.openMarginPositions || [];
+  const marginHoldingsHtml =
+    openMargins.length > 0
+      ? `<h4 class="section-subhead" style="margin-top:14px;">Open Margin &amp; Short Positions</h4>
+         <table>
+           <thead><tr><th>Ticker</th><th>Position</th><th>Qty</th><th>Entry</th><th>Mark</th><th>Liq. Price</th><th>Collateral</th><th>P&amp;L</th><th></th></tr></thead>
+           <tbody>
+             ${openMargins
+               .map(
+                 (m) => `<tr>
+                   <td><strong>${m.symbol}</strong></td>
+                   <td class="${m.side === 'LONG' ? 'up' : 'down'}"><strong>${m.side} ${m.leverage}x</strong></td>
+                   <td class="mono">${m.quantity}</td>
+                   <td class="mono">${fmtDelta(m.entryPrice, 2)}</td>
+                   <td class="mono">${fmtDelta(m.markPrice, 2)}</td>
+                   <td class="mono" style="color:var(--amber);"><strong>${fmtDelta(m.liquidationPrice, 2)}</strong></td>
+                   <td class="mono">${fmtDelta(m.collateralDelta, 2)}</td>
+                   <td class="mono ${m.unrealizedPnlDelta >= 0 ? 'up' : 'down'}">${fmtSignedDelta(m.unrealizedPnlDelta, 2)}</td>
+                   <td><button class="btn btn-danger btn-sm" data-port-close-margin="${m.positionId}">${m.side === 'SHORT' ? 'Cover' : 'Close'}</button></td>
+                 </tr>`
+               )
+               .join('')}
+           </tbody>
+         </table>`
+      : '';
 
   const bondHoldingsHtml =
     (p.bonds || []).filter((b) => b.status === 'ACTIVE').length > 0
       ? `<h4 class="section-subhead" style="margin-top:14px;">Active Delta Treasury Bonds</h4>
          <table>
-           <thead><tr><th>Bond ID</th><th>Series</th><th>Principal (Δ)</th><th>Coupon</th><th>Accrued</th><th>MTM Value (Δ)</th></tr></thead>
+           <thead><tr><th>Bond ID</th><th>Series</th><th>Principal</th><th>Coupon</th><th>Accrued</th><th>MTM Value</th></tr></thead>
            <tbody>
              ${p.bonds
                .filter((b) => b.status === 'ACTIVE')
@@ -1061,10 +1283,10 @@ function renderPortfolioView() {
                  (b) => `<tr>
                    <td class="mono small">${b.bondId}</td>
                    <td><strong>${b.seriesCode}</strong></td>
-                   <td class="mono">${fmtNum(b.principalDelta, 2)}</td>
+                   <td class="mono">${fmtDelta(b.principalDelta, 2)}</td>
                    <td class="mono">${b.annualRatePct.toFixed(2)}%</td>
-                   <td class="mono up">+${fmtNum(b.accruedInterestDelta, 2)}</td>
-                   <td class="mono"><strong>${fmtNum(b.marketValueDelta, 2)}</strong></td>
+                   <td class="mono up">${fmtSignedDelta(b.accruedInterestDelta, 2)}</td>
+                   <td class="mono"><strong>${fmtDelta(b.marketValueDelta, 2)}</strong></td>
                  </tr>`
                )
                .join('')}
@@ -1074,9 +1296,9 @@ function renderPortfolioView() {
 
   $('port-holdings-table').innerHTML =
     (p.holdings.length === 0
-      ? '<div class="muted" style="padding:12px;">No security holdings yet. Execute trades in the Trade Terminal!</div>'
+      ? '<div class="muted" style="padding:12px;">No spot security holdings yet.</div>'
       : `<table>
-          <thead><tr><th>Ticker</th><th>Security</th><th>Qty (Avail/Locked)</th><th>Price (Δ)</th><th>Value (Δ)</th></tr></thead>
+          <thead><tr><th>Ticker</th><th>Security</th><th>Qty (Avail/Locked)</th><th>Price</th><th>Value</th></tr></thead>
           <tbody>
             ${p.holdings
               .map(
@@ -1084,30 +1306,50 @@ function renderPortfolioView() {
                   <td><strong data-jump="${h.symbol}" style="cursor:pointer;color:#93c5fd;">${h.symbol}</strong></td>
                   <td>${h.name}</td>
                   <td class="mono">${h.available} / ${h.locked}</td>
-                  <td class="mono">${h.currentPrice}</td>
-                  <td class="mono"><strong>${fmtNum(h.marketValueDelta, 2)}</strong></td>
+                  <td class="mono">${fmtDelta(h.currentPrice, 2)}</td>
+                  <td class="mono"><strong>${fmtDelta(h.marketValueDelta, 2)}</strong></td>
                 </tr>`
               )
               .join('')}
           </tbody>
-        </table>`) + bondHoldingsHtml;
+        </table>`) +
+    marginHoldingsHtml +
+    bondHoldingsHtml;
 
   $('port-holdings-table').querySelectorAll('[data-jump]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jump, true));
   });
+  $('port-holdings-table').querySelectorAll('[data-port-close-margin]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        const res = await api('/api/sim/margin/close', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ positionId: btn.dataset.portCloseMargin })
+        });
+        showToast(`Closed ${res.position.side} ${res.position.symbol} (${fmtSignedDelta(res.realizedPnlDelta, 2)})`, 'success');
+        await Promise.all([loadPortfolio(), loadOverview()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
 
   $('leaderboard-table').innerHTML = `
     <table>
-      <thead><tr><th>#</th><th>Account</th><th>NAV (Δ)</th><th>P&amp;L %</th><th>Cash Δ</th><th>Top Asset</th><th>Trades</th></tr></thead>
+      <thead><tr><th>#</th><th>Account</th><th>NAV</th><th>P&amp;L %</th><th>Cash</th><th>Top Asset</th><th>Trades</th></tr></thead>
       <tbody>
         ${state.leaderboard
           .map(
             (r) => `<tr>
               <td class="mono"><strong>${r.rank}</strong></td>
               <td>${r.displayName} <span class="muted small">(${r.id})</span></td>
-              <td class="mono"><strong>${fmtNum(r.netAssetValueDelta, 2)}</strong></td>
+              <td class="mono"><strong>${fmtDelta(r.netAssetValueDelta, 2)}</strong></td>
               <td class="mono ${r.pnlPct >= 0 ? 'up' : 'down'}">${r.pnlPct >= 0 ? '+' : ''}${r.pnlPct.toFixed(2)}%</td>
-              <td class="mono">${fmtNum(r.cashDelta, 2)}</td>
+              <td class="mono">${fmtDelta(r.cashDelta, 2)}</td>
               <td>${r.topHolding || '—'}</td>
               <td class="mono">${r.tradesCount}</td>
             </tr>`
@@ -1156,6 +1398,31 @@ function renderTeacherView() {
     });
   });
 
+  if (state.centralBank) {
+    const ap = state.centralBank.autopilot || { enabled: false, mode: 'MODERATE' };
+    const rates = state.centralBank.borrowRates || { longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 };
+    const statusBadge = $('cb-autopilot-status-badge');
+    if (statusBadge) {
+      statusBadge.textContent = ap.enabled ? `Autopilot: ON (${ap.mode})` : `Autopilot: OFF (${ap.mode})`;
+      statusBadge.className = `badge ${ap.enabled ? 'up' : ''}`;
+    }
+    const toggleBtn = $('btn-cb-autopilot-toggle');
+    if (toggleBtn) {
+      toggleBtn.textContent = ap.enabled ? 'Disable Autopilot' : 'Enable Autopilot';
+    }
+    const metricsEl = $('cb-autopilot-metrics');
+    if (metricsEl) {
+      metricsEl.textContent = `CPI: ${Number(state.centralBank.inflationCpi).toFixed(2)}% · Rate: ${Number(state.centralBank.policyRate).toFixed(2)}% · Long Borrow: ${Number(rates.longBorrowRatePct).toFixed(2)}% · Short Borrow: ${Number(rates.shortBorrowRatePct).toFixed(2)}%`;
+    }
+    const lastEl = $('cb-autopilot-last-action');
+    if (lastEl && ap.lastActionSummary) {
+      lastEl.textContent = `Last Action (#${ap.stepCount || 1}): ${ap.lastActionSummary}`;
+    }
+    document.querySelectorAll('[data-cb-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cbMode === ap.mode);
+    });
+  }
+
   if (state.schedule) {
     document.querySelectorAll('[data-speed]').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.speed) === state.schedule.speedMultiplier);
@@ -1192,7 +1459,7 @@ function renderTeacherView() {
             body: JSON.stringify({ symbol: btn.dataset.tickSym })
           });
           showToast(
-            `Tick ${res.symbol}: Filled ${res.executedOrder.side} @ ${res.executedOrder.price} -> Replaced @ ${res.replacementOrder.price} Δ`,
+            `Tick ${res.symbol}: Filled ${res.executedOrder.side} @ Δ${res.executedOrder.price} -> Replaced @ Δ${res.replacementOrder.price}`,
             'info'
           );
           await refreshAll();
@@ -1273,7 +1540,7 @@ function renderBondsView() {
   }
 
   if (state.portfolio) {
-    $('bond-cash-avail').textContent = `${fmtNum(state.portfolio.cashDelta.available, 2)} Δ`;
+    $('bond-cash-avail').textContent = fmtDelta(state.portfolio.cashDelta.available, 2);
   }
   updateBondPayoutPreview();
 
@@ -1281,17 +1548,17 @@ function renderBondsView() {
   $('my-bonds-count').textContent = bonds.filter((b) => b.status === 'ACTIVE').length;
   $('my-bonds-table').innerHTML =
     bonds.length === 0
-      ? '<div class="muted" style="padding:14px;">No Delta Treasury Bonds purchased yet. Select a series above to invest Δ!</div>'
+      ? '<div class="muted" style="padding:14px;">No Delta Treasury Bonds purchased yet. Select a series above to invest.</div>'
       : `<table>
           <thead>
             <tr>
               <th>Bond ID</th>
               <th>Series</th>
-              <th>Principal (Δ)</th>
+              <th>Principal</th>
               <th>Locked APY</th>
               <th>Current Mkt Yield</th>
               <th>Accrued Interest</th>
-              <th>MTM Value (Δ)</th>
+              <th>MTM Value</th>
               <th>Status / Progress</th>
               <th>Action</th>
             </tr>
@@ -1304,16 +1571,16 @@ function renderBondsView() {
                 const actionBtn =
                   b.status === 'ACTIVE'
                     ? `<button class="btn btn-sm ${b.matured ? 'btn-buy' : 'btn-ghost'}" data-redeem-bond="${b.bondId}">${b.matured ? 'Collect Maturity' : 'Redeem Early'}</button>`
-                    : `<span class="small muted">Settled ${fmtNum(b.settlementDelta, 2)} Δ</span>`;
+                    : `<span class="small muted">Settled ${fmtDelta(b.settlementDelta, 2)}</span>`;
                 return `
                   <tr>
                     <td class="mono small">${b.bondId}</td>
                     <td><strong>${b.seriesCode}</strong></td>
-                    <td class="mono">${fmtNum(b.principalDelta, 2)}</td>
+                    <td class="mono">${fmtDelta(b.principalDelta, 2)}</td>
                     <td class="mono" style="color:var(--amber)">${b.annualRatePct.toFixed(2)}%</td>
                     <td class="mono">${Number(b.currentMarketRatePct ?? b.annualRatePct).toFixed(2)}%</td>
-                    <td class="mono up">+${fmtNum(b.accruedInterestDelta, 2)} Δ</td>
-                    <td class="mono"><strong>${fmtNum(b.marketValueDelta, 2)} Δ</strong></td>
+                    <td class="mono up">${fmtSignedDelta(b.accruedInterestDelta, 2)}</td>
+                    <td class="mono"><strong>${fmtDelta(b.marketValueDelta, 2)}</strong></td>
                     <td class="mono small">${statusBadge}</td>
                     <td>${actionBtn}</td>
                   </tr>
@@ -1332,7 +1599,7 @@ function renderBondsView() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ bondId: btn.dataset.redeemBond })
         });
-        showToast(`Settled ${res.bond.seriesCode} for ${fmtNum(res.settlementDelta, 2)} Δ (incl. ${fmtNum(res.paidInterestDelta, 2)} Δ interest)!`, 'success');
+        showToast(`Settled ${res.bond.seriesCode} for ${fmtDelta(res.settlementDelta, 2)} (incl. ${fmtDelta(res.paidInterestDelta, 2)} interest)!`, 'success');
         await Promise.all([loadPortfolio(), loadEvents()]);
       } catch (err) {
         showToast(err.message, 'error');
@@ -1352,8 +1619,8 @@ function updateBondPayoutPreview() {
   const maturityTotal = principal + termInterest;
   $('bond-payout-preview').innerHTML = `
     <div class="summary-line"><span>Locked Coupon Rate</span><strong style="color:var(--amber)">${offering.annualRatePct.toFixed(2)}% APY</strong></div>
-    <div class="summary-line"><span>Maturity Interest (${offering.tenorLabel})</span><strong class="up">+${fmtNum(termInterest, 2)} Δ</strong></div>
-    <div class="summary-line"><span>Total Payout at Maturity</span><strong>${fmtNum(maturityTotal, 2)} Δ</strong></div>
+    <div class="summary-line"><span>Maturity Interest (${offering.tenorLabel})</span><strong class="up">${fmtSignedDelta(termInterest, 2)}</strong></div>
+    <div class="summary-line"><span>Total Payout at Maturity</span><strong>${fmtDelta(maturityTotal, 2)}</strong></div>
   `;
 }
 
@@ -1516,6 +1783,16 @@ function connectSSE() {
   es.addEventListener('bonds', async () => {
     await Promise.all([loadCentralBankAndBonds(false), loadPortfolio()]);
   });
+  es.addEventListener('margin', async (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.action === 'LIQUIDATED' && data.accountId === state.activeAccountId) {
+      showToast(
+        `Liquidated ${data.position.side} ${data.position.leverage}x ${data.position.symbol} @ ${fmtDelta(data.position.closePrice, 2)}`,
+        'error'
+      );
+    }
+    await Promise.all([loadPortfolio(), loadOverview(), loadActiveAsset()]);
+  });
   es.addEventListener('reset', async () => {
     showToast('Exchange simulation reset to initial state.', 'info');
     await refreshAll();
@@ -1623,6 +1900,14 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-trade-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.tradeMode = btn.dataset.tradeMode;
+      state.marginLeverage = state.tradeMode === 'SHORT' ? 1 : 2;
+      syncTradeModeUi();
+    });
+  });
+
   document.querySelectorAll('.side-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.orderSide = btn.dataset.side;
@@ -1661,6 +1946,26 @@ function bindEvents() {
   $('order-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      if (state.tradeMode === 'MARGIN_LONG' || state.tradeMode === 'SHORT') {
+        const res = await api('/api/sim/margin/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            symbol: state.activeSymbol,
+            side: state.tradeMode === 'MARGIN_LONG' ? 'LONG' : 'SHORT',
+            leverage: state.marginLeverage,
+            quantity: Number($('order-qty').value)
+          })
+        });
+        const p = res.position;
+        showToast(
+          `Opened ${p.side} ${p.leverage}x ${p.symbol} @ ${fmtDelta(p.entryPrice, 2)} (Liq: ${fmtDelta(p.liquidationPrice, 2)})`,
+          'success'
+        );
+        await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
+        return;
+      }
+
       const payload = {
         symbol: state.activeSymbol,
         side: state.orderSide,
@@ -1675,8 +1980,8 @@ function bindEvents() {
       });
       const fillMsg =
         res.fills && res.fills.length > 0
-          ? `Executed ${res.executedQty} ${state.activeSymbol} (${res.simMeta.spillovers.length} ripple moves)`
-          : `Placed resting ${res.side} limit order @ ${res.price} Δ`;
+          ? `Executed ${res.executedQty} ${state.activeSymbol}`
+          : `Placed ${res.side} limit order @ ${fmtDelta(res.price, 2)}`;
       showToast(fillMsg, 'success');
       await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
     } catch (err) {
@@ -1703,7 +2008,58 @@ function bindEvents() {
       await loadPortfolio();
       $('student-modal').classList.add('hidden');
       $('modal-student-form').reset();
-      showToast(`Registered ${created.account.displayName} with 100,000 Δ!`, 'success');
+      showToast(`Registered ${created.account.displayName} with Δ100,000.00!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Central Bank Autopilot Controls (Admin)
+  $('btn-cb-autopilot-toggle')?.addEventListener('click', async () => {
+    try {
+      const currentlyEnabled = Boolean(state.centralBank?.autopilot?.enabled);
+      const res = await api('/api/sim/central-bank/autopilot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !currentlyEnabled })
+      });
+      state.centralBank = res.policy;
+      renderTeacherView();
+      showToast(`Central Bank Autopilot ${res.autopilot.enabled ? 'ENABLED' : 'DISABLED'} (${res.autopilot.mode})`, 'info');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.querySelectorAll('[data-cb-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const mode = btn.dataset.cbMode;
+        const res = await api('/api/sim/central-bank/autopilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode })
+        });
+        state.centralBank = res.policy;
+        renderTeacherView();
+        showToast(`Central Bank Bot mode set to ${res.autopilot.mode}`, 'info');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  $('btn-cb-autopilot-step')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/sim/central-bank/autopilot/step', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      state.centralBank = res.policy;
+      await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadCentralBankAndBonds(false), loadEvents()]);
+      renderTeacherView();
+      showToast(res.autopilot?.lastActionSummary || 'Policy step executed', 'news');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1736,7 +2092,7 @@ function bindEvents() {
   $('btn-tick-next').addEventListener('click', async () => {
     const res = await api('/api/sim/teacher/tick', { method: 'POST', body: '{}' });
     showToast(
-      `Next tick ${res.symbol}: ${res.executedOrder.side} @ ${res.executedOrder.price} -> replaced @ ${res.replacementOrder.price} Δ`,
+      `Next tick ${res.symbol}: ${res.executedOrder.side} @ Δ${res.executedOrder.price} -> replaced @ Δ${res.replacementOrder.price}`,
       'info'
     );
     await refreshAll();
@@ -1756,7 +2112,7 @@ function bindEvents() {
       await loadAccounts();
       await loadLeaderboard();
       e.target.reset();
-      showToast(`Created ${created.account.displayName} (100,000 Δ)`, 'success');
+      showToast(`Created ${created.account.displayName} (Δ100,000.00)`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1791,7 +2147,7 @@ function bindEvents() {
           principalDelta: Number($('bond-principal-input').value)
         })
       });
-      showToast(`Purchased ${fmtNum(res.bond.principalDelta, 2)} Δ of ${res.bond.seriesCode} @ ${res.bond.annualRatePct.toFixed(2)}% APY!`, 'success');
+      showToast(`Purchased ${fmtDelta(res.bond.principalDelta, 2)} of ${res.bond.seriesCode} @ ${res.bond.annualRatePct.toFixed(2)}% APY!`, 'success');
       await Promise.all([loadPortfolio(), loadEvents()]);
     } catch (err) {
       showToast(err.message, 'error');

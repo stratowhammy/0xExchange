@@ -249,7 +249,7 @@ export class NewsService {
                 symbol: s.targetSymbol,
                 severity: 'MEDIUM',
                 reason: 'Editorial desk requested a live pre-publish revision.',
-                observedValue: targetAsset ? `${Number(targetAsset.currentPrice).toFixed(2)} Δ` : 'Live',
+                observedValue: targetAsset ? `Δ${Number(targetAsset.currentPrice).toFixed(2)}` : 'Live',
                 expectedRule: 'Manual pre-publish revision',
                 editorialDirective: 'Refresh article details and tone to reflect live market conditions.'
               }
@@ -444,7 +444,7 @@ export class NewsService {
         : `${asset.name} (${asset.symbol}) Sets Key Watchpoints for Today's Session`;
 
       const context = [
-        `Market desks opened the session tracking ${link} (${asset.symbol}) near ${asset.initialPrice.toFixed(2)} Δ as traders weighed ${p.dir === 'UP' ? asset.keyCatalysts.toLowerCase() : asset.keyRisks.toLowerCase()}.`,
+        `Market desks opened the session tracking ${link} (${asset.symbol}) near Δ${asset.initialPrice.toFixed(2)} as traders weighed ${p.dir === 'UP' ? asset.keyCatalysts.toLowerCase() : asset.keyRisks.toLowerCase()}.`,
         `Speaking on today's outlook, ${npcFull} noted that ${asset.name}'s position in ${asset.sector} makes it a bellwether for portfolios across 0xExchange.`
       ].join('\n\n');
 

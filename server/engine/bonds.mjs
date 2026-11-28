@@ -69,12 +69,212 @@ function computeCurveFromRate(policyRate, y2y = null, y10y = null) {
   return { '3M': c3m, '1Y': c1y, '2Y': c2y, '5Y': c5y, '10Y': c10y, '30Y': c30y };
 }
 
+export const CENTRAL_BANK_BOT_MODES = ['HAWKISH', 'MODERATE', 'DOVISH'];
+
 export class TreasuryBondManager {
   constructor(exchange, { deltaCbUrl = null } = {}) {
     this.exchange = exchange;
     this.store = exchange.store;
     this.deltaCbUrl = (deltaCbUrl || process.env.DELTA_CB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
     this._ensureInitialPolicy();
+  }
+
+  getBorrowRates(policy = null) {
+    const p = policy || this._ensureInitialPolicy();
+    const inflationCpi = Number(p.inflationCpi ?? 3.4);
+    const policyRate = Number(p.policyRate ?? 4.25);
+    // Inflation directly sets borrowing rates on the exchange
+    const longBorrowRatePct = Number(clamp(inflationCpi * 1.4 + 2.0, 2.0, 28.0).toFixed(2));
+    const shortBorrowRatePct = Number(clamp(inflationCpi * 1.6 + 2.5, 2.5, 32.0).toFixed(2));
+    return {
+      inflationCpi,
+      policyRate,
+      longBorrowRatePct,
+      shortBorrowRatePct
+    };
+  }
+
+  getAutopilotConfig() {
+    const raw = this.store.getSetting('cb_autopilot', null);
+    const defaults = {
+      enabled: false,
+      mode: 'MODERATE',
+      baseIntervalMs: 180_000,
+      lastStepAt: null,
+      stepCount: 0,
+      lastActionSummary: null,
+      qtQeStance: 'NEUTRAL'
+    };
+    if (!raw) return defaults;
+    try {
+      return { ...defaults, ...JSON.parse(raw) };
+    } catch {
+      return defaults;
+    }
+  }
+
+  setAutopilotConfig({ enabled = null, mode = null, baseIntervalMs = null } = {}) {
+    const current = this.getAutopilotConfig();
+    if (enabled !== null && enabled !== undefined) {
+      current.enabled = Boolean(enabled);
+    }
+    if (mode !== null && mode !== undefined) {
+      const m = String(mode).trim().toUpperCase();
+      if (!CENTRAL_BANK_BOT_MODES.includes(m)) {
+        throw new Error(`Invalid Central Bank bot mode "${mode}". Allowed: ${CENTRAL_BANK_BOT_MODES.join(', ')}`);
+      }
+      current.mode = m;
+    }
+    if (baseIntervalMs !== null && baseIntervalMs !== undefined) {
+      const n = Number(baseIntervalMs);
+      if (Number.isFinite(n) && n >= 5000) current.baseIntervalMs = Math.round(n);
+    }
+    this.store.setSetting('cb_autopilot', JSON.stringify(current));
+    this.exchange._emit('central_bank', { policy: this.getPolicyState(), autopilot: current });
+    return current;
+  }
+
+  /**
+   * Executes one policy step for the Central Bank autopilot bot:
+   * - HAWKISH: Crush inflation at all costs (aggressive hikes + strong QT).
+   * - MODERATE: Gradually lower inflation with balanced QT and measured rate adjustments.
+   * - DOVISH: Prioritize market & GDP growth at the cost of rising inflation (rate cuts + QE).
+   */
+  runAutopilotStep({ now = Date.now(), propagateToMarkets = true } = {}) {
+    const cfg = this.getAutopilotConfig();
+    const prev = this._ensureInitialPolicy();
+    const mode = cfg.mode || 'MODERATE';
+
+    let rateDeltaBps = 0;
+    let inflationShift = 0;
+    let gdpShift = 0;
+    let unempShift = 0;
+    let credShift = 0;
+    let fxShift = 0;
+    let qtQeLabel = 'Hold Balance Sheet';
+    let equityPulsePct = 0;
+
+    if (mode === 'HAWKISH') {
+      if (prev.inflationCpi > 3.5) {
+        rateDeltaBps = 75;
+        inflationShift = -0.55;
+        gdpShift = -0.30;
+        unempShift = 0.18;
+        qtQeLabel = 'Aggressive QT (-Δ200B)';
+        equityPulsePct = -1.4;
+      } else if (prev.inflationCpi > 2.2) {
+        rateDeltaBps = 50;
+        inflationShift = -0.38;
+        gdpShift = -0.22;
+        unempShift = 0.12;
+        qtQeLabel = 'Strong QT (-Δ140B)';
+        equityPulsePct = -0.9;
+      } else {
+        rateDeltaBps = 0;
+        inflationShift = -0.10;
+        gdpShift = -0.05;
+        unempShift = 0.04;
+        qtQeLabel = 'Restrictive Hold + QT (-Δ60B)';
+        equityPulsePct = -0.25;
+      }
+      credShift = 1.2;
+      fxShift = 0.8;
+    } else if (mode === 'MODERATE') {
+      if (prev.inflationCpi > 3.0) {
+        rateDeltaBps = 25;
+        inflationShift = -0.22;
+        gdpShift = -0.08;
+        unempShift = 0.05;
+        qtQeLabel = 'Measured QT (-Δ75B)';
+        equityPulsePct = -0.35;
+      } else if (prev.inflationCpi > 2.15) {
+        rateDeltaBps = 15;
+        inflationShift = -0.14;
+        gdpShift = -0.03;
+        unempShift = 0.02;
+        qtQeLabel = 'Gradual QT (-Δ40B)';
+        equityPulsePct = -0.15;
+      } else if (prev.inflationCpi < 1.75) {
+        rateDeltaBps = -15;
+        inflationShift = 0.12;
+        gdpShift = 0.10;
+        unempShift = -0.04;
+        qtQeLabel = 'Neutral Hold';
+        equityPulsePct = 0.35;
+      } else {
+        rateDeltaBps = 0;
+        inflationShift = -0.03;
+        gdpShift = 0.04;
+        unempShift = 0;
+        qtQeLabel = 'Balanced Runoff (-Δ20B)';
+        equityPulsePct = 0.10;
+      }
+      credShift = 0.6;
+      fxShift = 0.2;
+    } else {
+      // DOVISH — prioritize market growth at the cost of inflation
+      rateDeltaBps = prev.policyRate > 1.25 ? -50 : prev.policyRate > 0.50 ? -25 : 0;
+      inflationShift = 0.42;
+      gdpShift = 0.30;
+      unempShift = -0.12;
+      credShift = -1.0;
+      fxShift = -0.9;
+      qtQeLabel = 'Expansionary QE (+Δ180B)';
+      equityPulsePct = 1.45;
+    }
+
+    const nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 14.0);
+    const actualDeltaBps = Math.round((nextPolicyRate - prev.policyRate) * 100);
+    const nextInflation = clamp(Number((prev.inflationCpi + inflationShift).toFixed(2)), 0.40, 12.0);
+    const nextGdp = clamp(Number((prev.gdpGrowth + gdpShift).toFixed(2)), -3.5, 7.5);
+    const nextUnemp = clamp(Number((prev.unemploymentRate + unempShift).toFixed(2)), 2.2, 11.5);
+    const nextCred = clamp(Number((prev.marketCredibility + credShift).toFixed(1)), 35, 99);
+    const nextFx = clamp(Number((prev.currencyIndex + fxShift).toFixed(1)), 75, 130);
+
+    const curve = computeCurveFromRate(
+      nextPolicyRate,
+      Number((nextPolicyRate + (mode === 'DOVISH' ? 0.45 : mode === 'HAWKISH' ? -0.10 : 0.20)).toFixed(2)),
+      Number((nextPolicyRate + (mode === 'DOVISH' ? 0.70 : mode === 'HAWKISH' ? -0.25 : 0.15)).toFixed(2))
+    );
+
+    const summary = `${mode} Policy Action: Rate ${nextPolicyRate.toFixed(2)}% (${actualDeltaBps >= 0 ? '+' : ''}${actualDeltaBps} bps), ${qtQeLabel}, CPI ${nextInflation.toFixed(2)}%`;
+
+    const result = this.applyCentralBankUpdate(
+      {
+        policyRate: nextPolicyRate,
+        rateDeltaBps: actualDeltaBps,
+        yieldCurve: curve,
+        inflationCpi: nextInflation,
+        gdpGrowth: nextGdp,
+        unemploymentRate: nextUnemp,
+        marketCredibility: nextCred,
+        currencyIndex: nextFx,
+        statement: summary,
+        botMode: mode,
+        qtQeLabel
+      },
+      { propagateToMarkets }
+    );
+
+    // Apply growth/liquidity equity impulse for Dovish/Hawkish stances
+    if (propagateToMarkets && Math.abs(equityPulsePct) >= 0.2) {
+      for (const sym of ['VRTX', 'OMNI', 'MGLM', 'KINT']) {
+        if (this.exchange.assets.has(sym)) {
+          this.exchange._applyRealBookShock(sym, equityPulsePct, now);
+        }
+      }
+    }
+
+    cfg.lastStepAt = now;
+    cfg.stepCount = Number(cfg.stepCount || 0) + 1;
+    cfg.lastActionSummary = summary;
+    cfg.qtQeStance = qtQeLabel;
+    this.store.setSetting('cb_autopilot', JSON.stringify(cfg));
+
+    return {
+      autopilot: cfg,
+      ...result
+    };
   }
 
   _ensureInitialPolicy() {
@@ -119,6 +319,8 @@ export class TreasuryBondManager {
     return {
       ...row,
       deltaCbUrl: this.deltaCbUrl,
+      borrowRates: this.getBorrowRates(row),
+      autopilot: this.getAutopilotConfig(),
       offerings: this.getOfferings()
     };
   }
@@ -176,9 +378,14 @@ export class TreasuryBondManager {
 
     this.store.upsertCentralBankState(nextState);
 
-    const headline = deltaBps !== 0
-      ? `Central Bank of Delta set policy rate to ${nextState.policyRate.toFixed(2)}% (${deltaBps >= 0 ? '+' : ''}${deltaBps} bps) — 0xNet Treasury yields updated`
-      : `Central Bank of Delta macro update synced (Policy ${nextState.policyRate.toFixed(2)}%, 10Y ${nextCurve['10Y'].toFixed(2)}%)`;
+    const inflationDelta = Number((nextState.inflationCpi - prev.inflationCpi).toFixed(2));
+    const borrowRates = this.getBorrowRates(nextState);
+
+    const headline = payload.statement
+      ? `Central Bank of Delta: ${payload.statement}`
+      : deltaBps !== 0
+        ? `Central Bank of Delta set policy rate to ${nextState.policyRate.toFixed(2)}% (${deltaBps >= 0 ? '+' : ''}${deltaBps} bps), CPI ${nextState.inflationCpi.toFixed(2)}%`
+        : `Central Bank of Delta macro update synced (Policy ${nextState.policyRate.toFixed(2)}%, CPI ${nextState.inflationCpi.toFixed(2)}%, 10Y ${nextCurve['10Y'].toFixed(2)}%)`;
 
     const evt = this.store.insertEvent({
       eventType: 'CENTRAL_BANK',
@@ -187,27 +394,48 @@ export class TreasuryBondManager {
       details: {
         policyRate: nextState.policyRate,
         rateDeltaBps: deltaBps,
+        inflationCpi: nextState.inflationCpi,
+        inflationDelta,
+        borrowRates,
         yieldCurve: nextCurve,
         statement: payload.statement || ''
       },
       timestamp: Date.now()
     });
 
-    // Optional damped macro transmission to rate-sensitive 0xNet securities
+    // Macro transmission to rate-sensitive securities and inflation-correlated assets
     const marketReactions = [];
     if (propagateToMarkets && Math.abs(deltaBps) >= 25) {
       const rateSensitive = [
-        { symbol: 'OHM', beta: -0.012 },
-        { symbol: 'ZTA', beta: -0.014 },
         { symbol: 'VRTX', beta: -0.010 },
-        { symbol: 'MGLM', beta: -0.015 }
+        { symbol: 'MGLM', beta: -0.015 },
+        { symbol: 'HELI', beta: -0.009 }
       ];
       for (const item of rateSensitive) {
         const pctDelta = clamp(Number((deltaBps * item.beta).toFixed(2)), -3.5, 3.5);
-        if (Math.abs(pctDelta) >= 0.25 && this.exchange.assets.has(item.symbol)) {
+        if (Math.abs(pctDelta) >= 0.20 && this.exchange.assets.has(item.symbol)) {
           const res = this.exchange._applyRealBookShock(item.symbol, pctDelta, Date.now());
           if (Math.abs(res.pctMove) > 0) {
-            marketReactions.push({ symbol: item.symbol, ...res });
+            marketReactions.push({ symbol: item.symbol, driver: 'policy_rate', ...res });
+          }
+        }
+      }
+    }
+
+    // Positive corollary effect of inflation on OHM, ZTA, NRG (energy), and CMP (compute)
+    if (propagateToMarkets && Math.abs(inflationDelta) >= 0.05) {
+      const inflationCorrelated = [
+        { symbol: 'OHM', multiplier: 2.4 },
+        { symbol: 'ZTA', multiplier: 2.0 },
+        { symbol: 'NRG', multiplier: 2.2 },
+        { symbol: 'CMP', multiplier: 2.1 }
+      ];
+      for (const item of inflationCorrelated) {
+        const pctDelta = clamp(Number((inflationDelta * item.multiplier).toFixed(2)), -4.0, 4.0);
+        if (Math.abs(pctDelta) >= 0.15 && this.exchange.assets.has(item.symbol)) {
+          const res = this.exchange._applyRealBookShock(item.symbol, pctDelta, Date.now());
+          if (Math.abs(res.pctMove) > 0) {
+            marketReactions.push({ symbol: item.symbol, driver: 'inflation', ...res });
           }
         }
       }
@@ -217,7 +445,7 @@ export class TreasuryBondManager {
     this.exchange._emit('central_bank', { policy: fullPolicy, event: evt, marketReactions });
     this.exchange._emit('bonds', { policyRate: fullPolicy.policyRate, offerings: fullPolicy.offerings });
 
-    return { policy: fullPolicy, rateDeltaBps: deltaBps, marketReactions };
+    return { policy: fullPolicy, rateDeltaBps: deltaBps, inflationDelta, borrowRates, marketReactions };
   }
 
   buyBond({ accountId = 'alice', seriesCode, principalDelta, timestamp = Date.now() }) {
@@ -234,7 +462,7 @@ export class TreasuryBondManager {
 
     const principal = roundToStep(Number(principalDelta), 0.01);
     if (!Number.isFinite(principal) || principal < offering.minPrincipalDelta) {
-      throw new Error(`Principal must be at least ${offering.minPrincipalDelta} Δ`);
+      throw new Error(`Principal must be at least Δ${offering.minPrincipalDelta}`);
     }
 
     const fiatSym = this.exchange.fiat.symbol;
@@ -286,7 +514,7 @@ export class TreasuryBondManager {
     this.store.insertEvent({
       eventType: 'BOND',
       symbol: offering.seriesCode,
-      headline: `${account.displayName} purchased ${principal.toFixed(2)} Δ of ${offering.seriesCode} @ ${offering.annualRatePct.toFixed(2)}% APY`,
+      headline: `${account.displayName} purchased Δ${principal.toFixed(2)} of ${offering.seriesCode} @ ${offering.annualRatePct.toFixed(2)}% APY`,
       details: bond,
       timestamp
     });
@@ -407,7 +635,7 @@ export class TreasuryBondManager {
     this.store.insertEvent({
       eventType: 'BOND',
       symbol: bond.seriesCode,
-      headline: `${account?.displayName || bond.accountId} ${newStatus === 'MATURED' ? 'matured' : 'redeemed'} ${bond.seriesCode} for ${settlementDelta.toFixed(2)} Δ`,
+      headline: `${account?.displayName || bond.accountId} ${newStatus === 'MATURED' ? 'matured' : 'redeemed'} ${bond.seriesCode} for Δ${settlementDelta.toFixed(2)}`,
       details: updated,
       timestamp: now
     });

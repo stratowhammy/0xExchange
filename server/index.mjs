@@ -86,6 +86,23 @@ export async function createServer({
     if (typeof cbInterval.unref === 'function') cbInterval.unref();
   }
 
+  // Speed-synced Central Bank Autopilot & Margin Liquidation check loop
+  const autopilotInterval = setInterval(() => {
+    try {
+      exchange.margin.checkLiquidations();
+      const ap = exchange.bonds.getAutopilotConfig();
+      if (!ap.enabled || scheduler.paused) return;
+      const effectiveStepMs = Math.max(3000, Math.round((ap.baseIntervalMs || 180_000) / Math.max(0.1, scheduler.speedMultiplier || 1)));
+      const now = Date.now();
+      if (!ap.lastStepAt || now - ap.lastStepAt >= effectiveStepMs) {
+        exchange.bonds.runAutopilotStep({ now, propagateToMarkets: true });
+      }
+    } catch (err) {
+      console.error('[0xExchange] Central Bank Autopilot error:', err.message);
+    }
+  }, 1000);
+  if (typeof autopilotInterval.unref === 'function') autopilotInterval.unref();
+
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
@@ -160,6 +177,7 @@ export async function createServer({
     url: `http://127.0.0.1:${actualPort}`,
     async close() {
       if (cbInterval) clearInterval(cbInterval);
+      clearInterval(autopilotInterval);
       scheduler.stop();
       exchange.close();
       await new Promise((resolve) => server.close(resolve));

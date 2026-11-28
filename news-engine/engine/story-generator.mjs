@@ -174,7 +174,7 @@ export async function generateNewsStory({
     : `Connected suppliers and downstream buyers across the 0xExchange supply chain could also feel second-round effects in coming sessions.`;
 
   const story = customContext || [
-    `${arcIntro}${link} (${asset.symbol}) ${moveVerb} near ${priceStr} Δ per unit as market desks reacted to new developments around ${driver.toLowerCase()}.`,
+    `${arcIntro}${link} (${asset.symbol}) ${moveVerb} near Δ${priceStr} per unit as market desks reacted to new developments around ${driver.toLowerCase()}.`,
     `${moodQuote} Led by ${asset.ceo || 'its leadership team'}, ${asset.name} plays a central role in ${asset.sector}, where ${asset.revenueModel.toLowerCase()}`,
     `${scopeSentence} ${inversionSentence} Traders on 0xExchange are closely checking order-book demand and watching how Delta (Δ) flows shift ahead of the next market close.`
   ].join('\n\n');
@@ -183,7 +183,7 @@ export async function generateNewsStory({
     ? `Buyers could push ${asset.symbol} higher near term${competitorInversion ? ', while direct rivals may face selling pressure' : ''}.`
     : `Sellers may weigh on ${asset.symbol} near term${competitorInversion ? ', while competing alternatives could attract fresh buyers' : ''}.`;
 
-  const summary = `${asset.name} (${asset.symbol}) ${dir === 'UP' ? 'gains momentum' : 'faces pressure'} near ${priceStr} Δ amid active trading.`;
+  const summary = `${asset.name} (${asset.symbol}) ${dir === 'UP' ? 'gains momentum' : 'faces pressure'} near Δ${priceStr} amid active trading.`;
 
   const tags = [asset.symbol, asset.sector, npc.name];
   if (arc) tags.push(arc.type === 'HEADLINE' ? 'Cover Story' : 'Following Story');

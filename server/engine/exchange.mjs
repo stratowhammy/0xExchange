@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExchangeStore } from '../db/store.mjs';
 import { TreasuryBondManager } from './bonds.mjs';
+import { MarginManager } from './margin.mjs';
 import { createPrng, generateNaturalCandles, randn } from './market-model.mjs';
 import { SimpleOrderBook } from './order-book.mjs';
 import { clamp, formatStep, roundToStep } from './precision.mjs';
@@ -62,6 +63,7 @@ export class ExchangeEngine {
 
     this._initOrLoadState();
     this.bonds = new TreasuryBondManager(this, { deltaCbUrl });
+    this.margin = new MarginManager(this);
   }
 
   close() {
@@ -330,6 +332,7 @@ export class ExchangeEngine {
     quantity,
     enforceBand = true,
     propagate = true,
+    skipLiquidations = false,
     reason = null,
     timestamp = Date.now(),
     clientOrderId = null
@@ -557,6 +560,9 @@ export class ExchangeEngine {
         currentPrice: state.currentPrice,
         trades: result.trades
       });
+      if (this.margin && !skipLiquidations) {
+        this.margin.checkLiquidations(cleanSymbol, timestamp);
+      }
     }
     this._emit('book', {
       symbol: cleanSymbol,
@@ -849,7 +855,7 @@ export class ExchangeEngine {
    * Moves a security's price toward targetPctDelta by executing real trades
    * against its transparent order book (or tightening & crossing if spread exceeds delta).
    */
-  _applyRealBookShock(symbol, pctDelta, timestamp = Date.now()) {
+  _applyRealBookShock(symbol, pctDelta, timestamp = Date.now(), { skipLiquidations = false } = {}) {
     const asset = this.assets.get(symbol);
     const book = this.books.get(symbol);
     const state = this.marketStates.get(symbol);
@@ -901,6 +907,7 @@ export class ExchangeEngine {
       quantity: qtyToCross,
       enforceBand: false,
       propagate: false,
+      skipLiquidations,
       timestamp: timestamp + 1
     });
 
@@ -1392,7 +1399,18 @@ export class ExchangeEngine {
       bondsAccruedInterestDelta: 0,
       bondsValueDelta: 0
     };
-    const netAssetValueDelta = roundToStep(totalCashDelta + holdingsValueDelta + bondPort.bondsValueDelta, 0.01);
+    const marginPort = this.margin ? this.margin.getPortfolioMargin(accountId) : {
+      marginPositions: [],
+      openMarginPositions: [],
+      marginCollateralDelta: 0,
+      marginUnrealizedPnlDelta: 0,
+      marginEquityDelta: 0,
+      borrowRates: { inflationCpi: 3.4, policyRate: 4.25, longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 }
+    };
+    const netAssetValueDelta = roundToStep(
+      totalCashDelta + holdingsValueDelta + bondPort.bondsValueDelta + marginPort.marginEquityDelta,
+      0.01
+    );
     const pnlDelta = roundToStep(netAssetValueDelta - account.initialDelta, 0.01);
     const pnlPct = account.initialDelta > 0 ? Number(((pnlDelta / account.initialDelta) * 100).toFixed(2)) : 0;
 
@@ -1409,6 +1427,12 @@ export class ExchangeEngine {
       bondsPrincipalDelta: bondPort.bondsPrincipalDelta,
       bondsAccruedInterestDelta: bondPort.bondsAccruedInterestDelta,
       bondsValueDelta: bondPort.bondsValueDelta,
+      marginPositions: marginPort.marginPositions,
+      openMarginPositions: marginPort.openMarginPositions,
+      marginCollateralDelta: marginPort.marginCollateralDelta,
+      marginUnrealizedPnlDelta: marginPort.marginUnrealizedPnlDelta,
+      marginEquityDelta: marginPort.marginEquityDelta,
+      borrowRates: marginPort.borrowRates,
       netAssetValueDelta,
       pnlDelta,
       pnlPct,
@@ -1453,7 +1477,8 @@ export class ExchangeEngine {
       }
 
       const bondPort = this.bonds ? this.bonds.getPortfolioBonds(acct.id) : { bondsValueDelta: 0 };
-      const nav = roundToStep(cash + holdingsVal + bondPort.bondsValueDelta, 0.01);
+      const marginPort = this.margin ? this.margin.getPortfolioMargin(acct.id) : { marginEquityDelta: 0 };
+      const nav = roundToStep(cash + holdingsVal + bondPort.bondsValueDelta + marginPort.marginEquityDelta, 0.01);
       const pnl = roundToStep(nav - acct.initialDelta, 0.01);
       const pnlPct = acct.initialDelta > 0 ? Number(((pnl / acct.initialDelta) * 100).toFixed(2)) : 0;
       const tradesCount = this.store.getTradesByOwner(acct.id, null, 500).length;

@@ -93,6 +93,38 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
       }
     }
 
+    if (method === 'GET' && pathname === '/api/sim/central-bank/autopilot') {
+      return sendJson(res, 200, {
+        autopilot: exchange.bonds.getAutopilotConfig(),
+        policy: exchange.bonds.getPolicyState()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot') {
+      const params = await parseRequestParams(req, urlObj);
+      const autopilot = exchange.bonds.setAutopilotConfig({
+        enabled: params.enabled,
+        mode: params.mode,
+        baseIntervalMs: params.baseIntervalMs
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        autopilot,
+        policy: exchange.bonds.getPolicyState()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot/step') {
+      const params = await parseRequestParams(req, urlObj);
+      if (params.mode) {
+        exchange.bonds.setAutopilotConfig({ mode: params.mode });
+      }
+      const resStep = exchange.bonds.runAutopilotStep({
+        propagateToMarkets: params.propagateToMarkets !== false
+      });
+      return sendJson(res, 200, { ok: true, ...resStep });
+    }
+
     // ---- Delta Treasury Bonds ----
 
     if (method === 'GET' && pathname === '/api/sim/bonds/offerings') {

@@ -68,7 +68,7 @@ export class DeepSeekRewriter {
   _deterministicFallbackRewrite(payload, fallbackReason) {
     const { story, liveMarketContext, triggeredConditions, upstreamChanges } = payload;
     const target = liveMarketContext.targetAsset;
-    const livePriceStr = target ? `${target.currentPrice.toFixed(2)} Δ` : null;
+    const livePriceStr = target ? `Δ${target.currentPrice.toFixed(2)}` : null;
     const pctStr = target ? `${target.pctFromInitial >= 0 ? '+' : ''}${target.pctFromInitial}%` : null;
 
     const alteredFacts = [];
