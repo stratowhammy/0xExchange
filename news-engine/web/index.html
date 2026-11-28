@@ -4,44 +4,52 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xNews — The AI Markets Chronicle</title>
-  <link rel="stylesheet" href="/styles.css?v=1" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
 
   <!-- Masthead -->
   <header class="masthead">
-    <div class="masthead-top">
-      <div class="masthead-brand">
-        <div class="news-badge">0xNews</div>
-        <div>
-          <h1>The AI Markets Chronicle</h1>
-          <div class="subtitle">Autonomous Financial Press · Driving Live Price Action on 0xExchange</div>
+    <div class="masthead-utility">
+      <div class="utility-left">
+        <div class="conn-pill" id="exchange-conn-pill">
+          <span class="dot"></span>
+          <span id="exchange-conn-text">Connecting to market desk…</span>
         </div>
+        <span class="masthead-date" id="masthead-date">Digital Edition</span>
       </div>
 
       <div class="masthead-actions">
-        <div class="conn-pill" id="exchange-conn-pill">
-          <span class="dot"></span>
-          <span id="exchange-conn-text">Checking 0xExchange...</span>
+        <button class="btn btn-primary btn-sm" id="btn-quick-breaking">+ File Breaking News</button>
+        <button class="btn btn-accent btn-sm" id="btn-quick-edition">Print Daily Edition</button>
+        <a class="btn btn-ghost btn-sm" id="link-exchange-home" href="http://127.0.0.1:8080" target="_blank" rel="noopener">0xExchange Markets ↗</a>
+      </div>
+    </div>
+
+    <div class="masthead-top">
+      <div class="masthead-brand">
+        <div class="news-badge">0xNews</div>
+        <div class="nameplate-text">
+          <h1>The AI Markets Chronicle</h1>
+          <div class="subtitle">Business, Technology &amp; Markets · Independent Coverage of 0xExchange</div>
         </div>
-        <button class="btn btn-primary btn-sm" id="btn-quick-breaking">+ Breaking Story</button>
-        <button class="btn btn-accent btn-sm" id="btn-quick-edition">Publish Daily Edition (8)</button>
-        <a class="btn btn-ghost btn-sm" id="link-exchange-home" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Open 0xExchange ↗</a>
       </div>
     </div>
 
     <div class="wire-bar">
-      <span class="wire-tag">BREAKING WIRE</span>
-      <div class="wire-text" id="wire-headline">Connecting to 0xNews live feed...</div>
+      <div class="wire-inner">
+        <span class="wire-tag">BREAKING</span>
+        <div class="wire-text" id="wire-headline">Loading latest headlines from the wire…</div>
+      </div>
     </div>
 
     <nav class="news-nav">
       <button class="nav-tab active" data-view="frontpage">Front Page</button>
-      <button class="nav-tab" data-view="arcs">Multi-Day Story Arcs</button>
-      <button class="nav-tab" data-view="newsroom">Newsroom &amp; Editor Desk</button>
+      <button class="nav-tab" data-view="arcs">Following Stories</button>
+      <button class="nav-tab" data-view="newsroom">Editorial Desk</button>
       <div class="nav-spacer"></div>
-      <div class="small muted mono" id="auto-status-pill">Auto-Publish: —</div>
+      <div class="small muted" id="auto-status-pill">Wire Schedule: —</div>
     </nav>
   </header>
 
@@ -49,155 +57,155 @@
     <!-- VIEW 1: FRONT PAGE -->
     <section id="view-frontpage" class="view active">
       <div class="filter-bar">
-        <input type="text" id="filter-search" placeholder="Search headlines, stories, or NPCs..." />
+        <input type="text" id="filter-search" placeholder="Search headlines, companies, or sources..." />
         <select id="filter-symbol">
-          <option value="">All Securities (24)</option>
+          <option value="">All Companies &amp; Markets</option>
         </select>
         <select id="filter-sector">
-          <option value="">All Sectors</option>
+          <option value="">All Industries</option>
         </select>
         <select id="filter-direction">
-          <option value="">All Directions</option>
-          <option value="UP">Bullish (UP)</option>
-          <option value="DOWN">Bearish (DOWN)</option>
+          <option value="">All Outlooks</option>
+          <option value="UP">Bullish (Gains)</option>
+          <option value="DOWN">Bearish (Declines)</option>
         </select>
         <select id="filter-type">
-          <option value="">All Formats</option>
-          <option value="WIRE">Wire &amp; Breaking</option>
-          <option value="EARNINGS">Quarterly Earnings</option>
+          <option value="">All Sections</option>
+          <option value="WIRE">Breaking &amp; Wire</option>
+          <option value="EARNINGS">Earnings Reports</option>
         </select>
         <select id="filter-outlet">
-          <option value="">All Outlets</option>
+          <option value="">All Publications</option>
         </select>
-        <button class="btn btn-ghost btn-sm hidden" id="btn-clear-tag">Tag: <span id="active-tag-label"></span> ✕</button>
+        <button class="btn btn-ghost btn-sm hidden" id="btn-clear-tag">Topic: <span id="active-tag-label"></span> ✕</button>
       </div>
 
       <div class="frontpage-grid">
         <div class="lead-col" id="lead-story-slot"></div>
         <aside class="arcs-sidebar">
           <div class="sidebar-header">
-            <h3>Developing Story Arcs</h3>
-            <span class="small muted">3–5 Day Narratives</span>
+            <h3>Following Stories</h3>
+            <span class="small muted">Developing Coverage</span>
           </div>
           <div id="sidebar-arcs-list"></div>
         </aside>
       </div>
 
-      <h2 class="section-heading">Latest Dispatches &amp; Market Reports</h2>
+      <h2 class="section-heading">Latest Business &amp; Market News</h2>
       <div class="stories-grid" id="stories-grid"></div>
     </section>
 
-    <!-- VIEW 2: MULTI-DAY STORY ARCS -->
+    <!-- VIEW 2: FOLLOWING STORIES -->
     <section id="view-arcs" class="view">
       <div class="section-header-row">
         <div>
-          <h2>Multi-Day Narrative Arcs</h2>
-          <p class="muted">Follow 5-day Headline and 3-day Multi-Day stories as they unfold across editions on 0xExchange.</p>
+          <h2>Following Stories</h2>
+          <p class="muted">Follow major cover stories and ongoing investigations as new developments unfold across editions.</p>
         </div>
-        <button class="btn btn-accent btn-sm" id="btn-advance-edition">Advance All Arcs (+Daily Edition)</button>
+        <button class="btn btn-accent btn-sm" id="btn-advance-edition">Print Next Daily Edition</button>
       </div>
       <div class="arcs-board" id="arcs-board"></div>
     </section>
 
-    <!-- VIEW 3: NEWSROOM & EDITOR DESK -->
+    <!-- VIEW 3: EDITORIAL DESK -->
     <section id="view-newsroom" class="view">
       <div class="newsroom-grid">
         <div class="panel">
           <div class="panel-header">
-            <h3>Publish Custom Breaking Story</h3>
-            <span class="badge">Moves Live 0xExchange Prices</span>
+            <h3>File a Breaking News Story</h3>
+            <span class="badge">Live Market Wire</span>
           </div>
           <form id="custom-story-form" class="editor-form">
             <div class="form-grid-2">
               <div class="field">
-                <label for="ed-symbol">Target Security</label>
+                <label for="ed-symbol">Company or Market</label>
                 <select id="ed-symbol" required></select>
               </div>
               <div class="field">
-                <label for="ed-direction">Market Direction</label>
+                <label for="ed-direction">Market Outlook</label>
                 <select id="ed-direction">
-                  <option value="UP">UP (Bullish Catalyst)</option>
-                  <option value="DOWN">DOWN (Bearish Risk / Shock)</option>
+                  <option value="UP">Positive — Gains Expected</option>
+                  <option value="DOWN">Negative — Pressure Expected</option>
                 </select>
               </div>
               <div class="field">
-                <label for="ed-intensity">Intensity Weight (1–5)</label>
+                <label for="ed-intensity">Story Significance</label>
                 <select id="ed-intensity">
-                  <option value="1">1 — Minor (~0.9%)</option>
-                  <option value="2">2 — Moderate (~1.6%)</option>
-                  <option value="3" selected>3 — Significant (~2.5%)</option>
-                  <option value="4">4 — Major (~3.5%)</option>
-                  <option value="5">5 — Historic Shock (~4.5%)</option>
+                  <option value="1">Routine Brief — Minor Impact</option>
+                  <option value="2">Notable Update — Moderate Impact</option>
+                  <option value="3" selected>Front-Page News — Significant Impact</option>
+                  <option value="4">Breaking Alert — Major Impact</option>
+                  <option value="5">Flash Bulletin — Market-Moving</option>
                 </select>
               </div>
               <div class="field">
-                <label for="ed-scope">Impact Scope</label>
+                <label for="ed-scope">Coverage Reach</label>
                 <select id="ed-scope">
-                  <option value="COMPANY">COMPANY (Focused + Contagion)</option>
-                  <option value="SECTOR">SECTOR (Sector Peers + Contagion)</option>
+                  <option value="COMPANY">Single Company (Plus Supply Chain)</option>
+                  <option value="SECTOR">Industry-Wide (Across Sector)</option>
                 </select>
               </div>
               <div class="field">
-                <label for="ed-npc">Quoted OxNet NPC</label>
+                <label for="ed-npc">Featured Source / Analyst</label>
                 <select id="ed-npc"></select>
               </div>
               <div class="field">
-                <label for="ed-outlet">Publishing Outlet</label>
+                <label for="ed-outlet">Publication</label>
                 <select id="ed-outlet"></select>
               </div>
             </div>
 
             <label class="checkbox-row">
               <input type="checkbox" id="ed-inversion" />
-              <span><strong>Competitor Inversion:</strong> Rivals in the same sector move in the opposite direction</span>
+              <span><strong>Rival Spillover:</strong> Competing companies in the same industry react in the opposite direction</span>
             </label>
 
             <div class="field">
-              <label for="ed-headline">Custom Headline (optional — leave blank to auto-generate)</label>
+              <label for="ed-headline">Headline (optional — leave blank for newsroom draft)</label>
               <input type="text" id="ed-headline" placeholder="e.g. Aether Foundry Secures Major Next-Gen Wafer Breakthrough" />
             </div>
 
             <div class="field">
-              <label for="ed-context">Custom Story Body (optional)</label>
-              <textarea id="ed-context" rows="4" placeholder="Leave blank for the automatic high-school-friendly OxNet narrative writer..."></textarea>
+              <label for="ed-context">Article Copy (optional)</label>
+              <textarea id="ed-context" rows="4" placeholder="Leave blank and our reporters will draft the full story automatically..."></textarea>
             </div>
 
-            <button type="submit" class="btn btn-primary">Publish Story &amp; Move Market</button>
+            <button type="submit" class="btn btn-primary">Publish to Wire</button>
           </form>
         </div>
 
         <div class="newsroom-side">
           <div class="panel">
             <div class="panel-header">
-              <h3>Quarterly Earnings Desk</h3>
+              <h3>Earnings Desk</h3>
             </div>
             <div class="panel-body">
-              <p class="small muted">Scores the past 72 hours of news sentiment for a company, issues a full Quarterly Report, and triggers a breaking market alert if the surprise is major.</p>
+              <p class="small muted">Reviews the past 72 hours of coverage for a company, publishes its quarterly earnings report, and issues a breaking bulletin if results surprise the market.</p>
               <div class="inline-row">
                 <select id="earnings-symbol"></select>
-                <button class="btn btn-accent btn-sm" id="btn-publish-earnings">Run Earnings Report</button>
+                <button class="btn btn-accent btn-sm" id="btn-publish-earnings">Publish Earnings Report</button>
               </div>
             </div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Auto-Publish Scheduler</h3>
+              <h3>Wire Edition Schedule</h3>
             </div>
             <div class="panel-body">
-              <p class="small muted">Automatically publishes breaking stories to keep 0xExchange active.</p>
+              <p class="small muted">Controls how often new dispatches automatically arrive on the wire.</p>
               <div class="inline-row">
-                <button class="btn-chip" data-news-ms="300000">Every 5m</button>
-                <button class="btn-chip" data-news-ms="900000">Every 15m</button>
-                <button class="btn-chip active" data-news-ms="1200000">Every 20m</button>
-                <button class="btn btn-ghost btn-sm" id="btn-news-pause">Pause</button>
+                <button class="btn-chip" data-news-ms="300000">Every 5 min</button>
+                <button class="btn-chip" data-news-ms="900000">Every 15 min</button>
+                <button class="btn-chip active" data-news-ms="1200000">Every 20 min</button>
+                <button class="btn btn-ghost btn-sm" id="btn-news-pause">Pause Wire</button>
               </div>
             </div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Canonical OxNet NPC Cast (10)</h3>
+              <h3>Featured Analysts &amp; Industry Sources</h3>
             </div>
             <div class="panel-body npc-list" id="npc-cast-list"></div>
           </div>
@@ -206,11 +214,11 @@
     </section>
   </main>
 
-  <!-- Article Reader Modal (OxNet NewspaperLayout style) -->
+  <!-- Article Reader Modal -->
   <div class="modal-backdrop hidden" id="article-modal">
     <div class="article-modal" id="article-modal-content"></div>
   </div>
 
-  <script src="/app.js?v=1" type="module"></script>
+  <script src="/app.js?v=2" type="module"></script>
 </body>
 </html>

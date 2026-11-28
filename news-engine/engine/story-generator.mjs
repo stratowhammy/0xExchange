@@ -159,7 +159,7 @@ export async function generateNewsStory({
   const moveVerb = dir === 'UP' ? 'climbed into the spotlight' : 'came under heavy scrutiny';
   const moodQuote = dir === 'UP'
     ? `"What we are seeing at ${asset.symbol} shows how quickly demand can snowball when a key piece of the AI puzzle clicks into place," said ${npcFull}.`
-    : `"Students and traders need to watch the ripple effects here—when ${asset.symbol} hits a bump, costs and bottlenecks can spread fast," cautioned ${npcFull}.`;
+    : `"Investors and market watchers need to keep a close eye on the ripple effects here—when ${asset.symbol} hits a bump, costs and bottlenecks can spread fast," cautioned ${npcFull}.`;
 
   const arcIntro = arc
     ? `In Day ${arc.currentDay} of this developing ${arc.duration}-day story${arc.history?.length ? ` (following "${arc.history[arc.history.length - 1]}")` : ''}, `
@@ -176,18 +176,18 @@ export async function generateNewsStory({
   const story = customContext || [
     `${arcIntro}${link} (${asset.symbol}) ${moveVerb} near ${priceStr} Δ per unit as market desks reacted to new developments around ${driver.toLowerCase()}.`,
     `${moodQuote} Led by ${asset.ceo || 'its leadership team'}, ${asset.name} plays a central role in ${asset.sector}, where ${asset.revenueModel.toLowerCase()}`,
-    `${scopeSentence} ${inversionSentence} Traders on 0xExchange are closely checking the ±5% order book and watching how Delta (Δ) flows shift before the next 15-minute market tick.`
+    `${scopeSentence} ${inversionSentence} Traders on 0xExchange are closely checking order-book demand and watching how Delta (Δ) flows shift ahead of the next market close.`
   ].join('\n\n');
 
   const expectedOutcome = dir === 'UP'
     ? `Buyers could push ${asset.symbol} higher near term${competitorInversion ? ', while direct rivals may face selling pressure' : ''}.`
     : `Sellers may weigh on ${asset.symbol} near term${competitorInversion ? ', while competing alternatives could attract fresh buyers' : ''}.`;
 
-  const summary = `${asset.name} (${asset.symbol}) ${dir === 'UP' ? 'gains momentum' : 'faces pressure'} around ${priceStr} Δ (${intensity}/5 impact).`;
+  const summary = `${asset.name} (${asset.symbol}) ${dir === 'UP' ? 'gains momentum' : 'faces pressure'} near ${priceStr} Δ amid active trading.`;
 
   const tags = [asset.symbol, asset.sector, npc.name];
-  if (arc) tags.push(`ArcDay${arc.currentDay}`);
-  if (competitorInversion) tags.push('CompetitorInversion');
+  if (arc) tags.push(arc.type === 'HEADLINE' ? 'Cover Story' : 'Following Story');
+  if (competitorInversion) tags.push('Rival Spillover');
 
   return {
     headline,
@@ -229,7 +229,7 @@ export function generateEarningsArticle({
     : `Quarterly Report: ${asset.name} (${asset.symbol}) Misses Quarterly Forecasts`;
 
   const context = [
-    `${link} (${asset.symbol}) officially released its quarterly financial report today, and the headline takeaway was clear: the ${asset.sector} company ${beatOrMiss} after a busy 72-hour stretch of market news (sentiment score: ${sentimentScore >= 0 ? '+' : ''}${sentimentScore.toFixed(1)}).`,
+    `${link} (${asset.symbol}) officially released its quarterly financial report today, and the headline takeaway was clear: the ${asset.sector} company ${beatOrMiss} following ${sentimentScore >= 0 ? 'predominantly upbeat' : 'cautious'} recent coverage.`,
     `Executives led by ${asset.ceo || 'the management team'} pointed to ${direction === 'UP' ? asset.keyCatalysts.toLowerCase() : asset.keyRisks.toLowerCase()} as the main driver behind the quarter's numbers. According to ${npcFull}, "Quarterly reports turn weeks of news headlines into real Delta (Δ) profits and losses, which is why long-term investors pay close attention to them."`,
     `Looking ahead, analysts will watch whether ${asset.name}'s core business—where ${asset.revenueModel.toLowerCase()}—can sustain momentum against shifting electricity and compute costs across 0xExchange.`,
     `**Projected Future Earnings:** ${projectedMillions.toFixed(1)} Million Δ`
@@ -238,7 +238,7 @@ export function generateEarningsArticle({
   return {
     headline,
     context,
-    summary: `${asset.symbol} ${beatOrMiss} for the quarter. Projected Next Q: ${projectedMillions.toFixed(1)}M Δ.`,
+    summary: `${asset.symbol} ${beatOrMiss} for the quarter. Next-quarter earnings outlook: ${projectedMillions.toFixed(1)}M Δ.`,
     expectedOutcome: `Earnings drift may guide ${asset.symbol} ${direction === 'UP' ? 'higher' : 'lower'} over upcoming trading sessions.`,
     targetSymbol: asset.symbol,
     targetSector: asset.sector,
@@ -250,7 +250,7 @@ export function generateEarningsArticle({
     npcInvolved: npc.name,
     outlet: outlet.name,
     reporter: reporter.name,
-    tags: [asset.symbol, asset.sector, 'QuarterlyEarnings'],
+    tags: [asset.symbol, asset.sector, 'Earnings Report'],
     isEarningsReport: true
   };
 }

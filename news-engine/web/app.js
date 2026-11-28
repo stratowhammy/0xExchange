@@ -11,6 +11,14 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+const SIGNIFICANCE_LABELS = {
+  1: 'Minor',
+  2: 'Moderate',
+  3: 'Significant',
+  4: 'Major',
+  5: 'Market-Moving'
+};
+
 function showToast(msg) {
   const el = document.createElement('div');
   el.className = 'toast';
@@ -33,6 +41,22 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
+function formatSignificance(weight) {
+  const n = Math.max(1, Math.min(5, Math.round(Number(weight) || 3)));
+  return SIGNIFICANCE_LABELS[n] || 'Significant';
+}
+
+function formatSentiment(direction, weight) {
+  const isUp = String(direction).toUpperCase() !== 'DOWN';
+  const arrow = isUp ? '▲' : '▼';
+  const stance = isUp ? 'Bullish' : 'Bearish';
+  return `${arrow} ${stance} · ${formatSignificance(weight)}`;
+}
+
+function formatArcLabel(type) {
+  return String(type).toUpperCase() === 'HEADLINE' ? 'Cover Story' : 'Following';
+}
+
 function renderClickableStoryBody(rawText) {
   const escaped = escapeHtml(rawText || '');
   // Convert markdown [Text](https://...) links safely into clickable anchor links
@@ -51,13 +75,16 @@ function renderClickableStoryBody(rawText) {
 function formatImpactSummary(story) {
   const imp = story.exchangeImpact;
   if (!imp || !imp.ok || !imp.primaryImpact) {
-    return '<span class="muted">Archival Edition</span>';
+    return '<span class="muted">Earlier Edition</span>';
   }
   const p = imp.primaryImpact;
   const sign = p.pctMove >= 0 ? '+' : '';
   const cls = p.pctMove >= 0 ? 'up' : 'down';
   const rippleCount = (imp.spillovers?.length || 0) + (imp.competitorInversions?.length || 0) + (imp.sectorImpacts?.length || 0);
-  return `<span class="${cls}">${p.symbol} ${sign}${p.pctMove.toFixed(2)}%</span><span class="muted">${rippleCount} linked moves</span>`;
+  const rippleText = rippleCount > 0
+    ? `${rippleCount} related ${rippleCount === 1 ? 'stock' : 'stocks'} moved`
+    : 'Direct reaction';
+  return `<span class="${cls}">${p.symbol} ${sign}${p.pctMove.toFixed(2)}%</span><span class="muted">${rippleText}</span>`;
 }
 
 async function loadAll() {
@@ -83,23 +110,34 @@ async function loadAll() {
 
 function renderHeader() {
   if (!state.status) return;
+  const dateEl = $('masthead-date');
+  if (dateEl) {
+    const today = new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    });
+    dateEl.textContent = `${today} · Digital Edition`;
+  }
+
   const pill = $('exchange-conn-pill');
   pill.classList.toggle('connected', Boolean(state.status.exchangeConnected));
   $('exchange-conn-text').textContent = state.status.exchangeConnected
-    ? `Connected to 0xExchange (${state.status.markets.length} markets)`
-    : '0xExchange Offline (Cached Catalog)';
+    ? `Markets Live · ${state.status.markets.length} Listings`
+    : 'Markets Offline';
   $('link-exchange-home').href = state.status.exchangeUrl;
 
   if (state.stories.length > 0) {
-    $('wire-headline').textContent = `[${state.stories[0].outlet}] ${state.stories[0].headline}`;
+    $('wire-headline').textContent = `${state.stories[0].outlet} — ${state.stories[0].headline}`;
   }
 
   const sched = state.status.schedule;
   const mins = Math.round(sched.autoIntervalMs / 60000);
   $('auto-status-pill').textContent = sched.paused
-    ? 'Auto-Publish: PAUSED'
-    : `Auto-Publish: Every ${mins}m`;
-  $('btn-news-pause').textContent = sched.paused ? 'Resume Auto-Publish' : 'Pause';
+    ? 'Wire Updates: Paused'
+    : `Wire Dispatch: Every ${mins} min`;
+  $('btn-news-pause').textContent = sched.paused ? 'Resume Wire' : 'Pause Wire';
 
   document.querySelectorAll('[data-news-ms]').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.newsMs) === sched.autoIntervalMs);
@@ -115,7 +153,7 @@ function populateFilterControls() {
     const opts = state.status.markets
       .map((m) => `<option value="${m.symbol}">${m.symbol} — ${m.name}</option>`)
       .join('');
-    symSel.innerHTML = '<option value="">All Securities (24)</option>' + opts;
+    symSel.innerHTML = '<option value="">All Companies &amp; Markets</option>' + opts;
     edSymSel.innerHTML = opts;
     earnSymSel.innerHTML = opts;
   }
@@ -124,7 +162,7 @@ function populateFilterControls() {
   if (secSel.options.length <= 1) {
     const sectors = Array.from(new Set(state.status.markets.map((m) => m.sector)));
     secSel.innerHTML =
-      '<option value="">All Sectors</option>' +
+      '<option value="">All Industries</option>' +
       sectors.map((s) => `<option value="${s}">${s}</option>`).join('');
   }
 
@@ -132,14 +170,14 @@ function populateFilterControls() {
   const edOutSel = $('ed-outlet');
   if (outSel.options.length <= 1 && state.outlets.length > 0) {
     const oOpts = state.outlets.map((o) => `<option value="${o.name}">${o.name}</option>`).join('');
-    outSel.innerHTML = '<option value="">All Outlets</option>' + oOpts;
-    edOutSel.innerHTML = '<option value="">Random Outlet</option>' + oOpts;
+    outSel.innerHTML = '<option value="">All Publications</option>' + oOpts;
+    edOutSel.innerHTML = '<option value="">Auto-Select Publication</option>' + oOpts;
   }
 
   const edNpcSel = $('ed-npc');
   if (edNpcSel.options.length === 0 && state.npcs.length > 0) {
     edNpcSel.innerHTML =
-      '<option value="">Random OxNet NPC</option>' +
+      '<option value="">Assign Featured Source Automatically</option>' +
       state.npcs.map((n) => `<option value="${n.name}">${n.name} (${n.institution})</option>`).join('');
   }
 }
@@ -176,26 +214,27 @@ function getFilteredStories() {
 function renderStoryCard(s, isLead = false) {
   const dirClass = s.direction === 'UP' ? 'badge-up' : 'badge-down';
   const arcBadge = s.arcType
-    ? `<span class="badge badge-arc">${s.arcType} DAY ${s.arcDay}/${s.arcDuration}</span>`
+    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()} · DAY ${s.arcDay} OF ${s.arcDuration}</span>`
     : '';
   const invBadge = s.competitorInversion
-    ? '<span class="badge badge-inv">COMPETITOR INVERSION</span>'
+    ? '<span class="badge badge-inv">RIVAL SPILLOVER</span>'
     : '';
   const earnBadge = s.isEarningsReport
-    ? '<span class="badge badge-arc">QUARTERLY REPORT</span>'
+    ? '<span class="badge badge-arc">EARNINGS REPORT</span>'
     : '';
 
   return `
     <article class="${isLead ? 'lead-card' : 'story-card'}" data-story-id="${s.id}">
+      <div class="story-kicker">${escapeHtml(s.targetSector)} · ${escapeHtml(s.outlet)}</div>
       <div class="badge-row">
         <span class="badge">${s.targetSymbol}</span>
-        <span class="badge ${dirClass}">${s.direction} · ${s.intensityWeight}/5</span>
+        <span class="badge ${dirClass}">${formatSentiment(s.direction, s.intensityWeight)}</span>
         ${arcBadge}${invBadge}${earnBadge}
       </div>
       ${isLead ? `<h2>${escapeHtml(s.headline)}</h2>` : `<h3>${escapeHtml(s.headline)}</h3>`}
-      <div class="small muted">By <strong>${escapeHtml(s.reporter)}</strong> · ${escapeHtml(s.outlet)} · ${new Date(s.publishedAt).toLocaleString()}</div>
-      <p style="margin:2px 0;">${escapeHtml(s.summary)}</p>
-      <div class="small muted">Quoted: ${escapeHtml(s.npcInvolved || 'Market Desk')}</div>
+      <div class="byline">By <strong>${escapeHtml(s.reporter)}</strong> · ${new Date(s.publishedAt).toLocaleString()}</div>
+      <p class="story-summary">${escapeHtml(s.summary)}</p>
+      <div class="small muted">Source: ${escapeHtml(s.npcInvolved || 'Markets Desk')}</div>
       <div class="impact-strip">${formatImpactSummary(s)}</div>
     </article>
   `;
@@ -218,7 +257,7 @@ function renderFrontPage() {
   const activeArcs = state.arcs.filter((a) => a.active);
   $('sidebar-arcs-list').innerHTML =
     activeArcs.length === 0
-      ? '<div class="small muted">No active multi-day arcs. Click "Publish Daily Edition (8)" to start new arcs.</div>'
+      ? '<div class="small muted">No developing stories yet. Click "Print Daily Edition" to launch today\'s top coverage.</div>'
       : activeArcs
           .map((a) => {
             const pct = Math.round((a.currentDay / a.duration) * 100);
@@ -226,10 +265,10 @@ function renderFrontPage() {
               <div class="arc-mini" data-arc-symbol="${a.symbol}">
                 <div class="badge-row" style="justify-content:space-between;">
                   <div>
-                    <span class="badge badge-arc">${a.type}</span>
+                    <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
                     <strong>${a.symbol}</strong>
                   </div>
-                  <span class="badge ${a.direction === 'UP' ? 'badge-up' : 'badge-down'}">${a.direction} ${a.intensity}/5</span>
+                  <span class="badge ${a.direction === 'UP' ? 'badge-up' : 'badge-down'}">${formatSentiment(a.direction, a.intensity)}</span>
                 </div>
                 <div class="small" style="margin-top:5px;">${escapeHtml(a.history[a.history.length - 1] || a.niche)}</div>
                 <div class="small muted" style="margin-top:4px;">Day ${a.currentDay} of ${a.duration}</div>
@@ -251,6 +290,11 @@ function renderFrontPage() {
 }
 
 function renderArcsView() {
+  if (state.arcs.length === 0) {
+    $('arcs-board').innerHTML = '<div class="panel"><div class="panel-body small muted">No developing stories on file yet. Click "Print Next Daily Edition" to begin coverage.</div></div>';
+    return;
+  }
+
   $('arcs-board').innerHTML = state.arcs
     .map((a) => {
       const pct = Math.round((a.currentDay / a.duration) * 100);
@@ -258,10 +302,10 @@ function renderArcsView() {
         <div class="panel">
           <div class="panel-header">
             <div>
-              <span class="badge badge-arc">${a.type}</span>
+              <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
               <strong style="margin-left:6px;">${a.symbol}</strong>
             </div>
-            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? `Active Day ${a.currentDay}/${a.duration}` : 'Completed'}</span>
+            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? `Day ${a.currentDay} of ${a.duration}` : 'Concluded'}</span>
           </div>
           <div class="panel-body">
             <div class="small muted">${escapeHtml(a.sector)} · ${escapeHtml(a.niche)}</div>
@@ -294,44 +338,44 @@ async function openArticleModal(storyId) {
   const imp = story.exchangeImpact;
   const exchangeUrl = state.status?.exchangeUrl || 'http://127.0.0.1:8080';
 
-  let impactHtml = '<div class="small muted">Archival story (no live shock executed on startup seed).</div>';
+  let impactHtml = '<div class="small muted">Published in an earlier edition prior to the current trading session.</div>';
   if (imp && imp.ok && imp.primaryImpact) {
     const p = imp.primaryImpact;
     const pSign = p.pctMove >= 0 ? '+' : '';
     const extraMoves = [
-      ...(imp.sectorImpacts || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (sector)`),
-      ...(imp.competitorInversions || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (inversion)`),
-      ...(imp.spillovers || []).map((x) => `${x.targetSymbol} ${x.pctChange >= 0 ? '+' : ''}${x.pctChange}% (ripple)`)
+      ...(imp.sectorImpacts || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (industry peer)`),
+      ...(imp.competitorInversions || []).map((x) => `${x.symbol} ${x.pctMove >= 0 ? '+' : ''}${x.pctMove}% (rival)`),
+      ...(imp.spillovers || []).map((x) => `${x.targetSymbol} ${x.pctChange >= 0 ? '+' : ''}${x.pctChange}% (supply chain)`)
     ];
     impactHtml = `
       <div class="mono">
-        Primary Move: <strong>${p.symbol}</strong> ${p.priceBefore} Δ → <strong>${p.priceAfter} Δ</strong>
+        Market Reaction: <strong>${p.symbol}</strong> ${p.priceBefore} Δ → <strong>${p.priceAfter} Δ</strong>
         (<span class="${p.pctMove >= 0 ? 'up' : 'down'}">${pSign}${p.pctMove}%</span>)
       </div>
       ${
         extraMoves.length > 0
-          ? `<div class="small muted" style="margin-top:6px;">Connected Market Moves: ${extraMoves.join(' · ')}</div>`
+          ? `<div class="small muted" style="margin-top:6px;">Related Market Activity: ${extraMoves.join(' · ')}</div>`
           : ''
       }
     `;
   }
 
   $('article-modal-content').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid var(--border);padding-bottom:14px;">
       <div>
         <div class="badge-row" style="margin-bottom:8px;">
           <span class="badge">${story.targetSymbol}</span>
-          <span class="badge ${story.direction === 'UP' ? 'badge-up' : 'badge-down'}">${story.direction} · ${story.intensityWeight}/5</span>
+          <span class="badge ${story.direction === 'UP' ? 'badge-up' : 'badge-down'}">${formatSentiment(story.direction, story.intensityWeight)}</span>
           <span class="badge">${escapeHtml(story.targetSector)}</span>
-          ${story.competitorInversion ? '<span class="badge badge-inv">COMPETITOR INVERSION</span>' : ''}
+          ${story.competitorInversion ? '<span class="badge badge-inv">RIVAL SPILLOVER</span>' : ''}
         </div>
-        <h2 style="margin:0;font-family:var(--serif);font-size:24px;">${escapeHtml(story.headline)}</h2>
-        <div class="small muted" style="margin-top:6px;">
+        <h2 style="margin:0;font-family:var(--serif);font-size:26px;line-height:1.22;">${escapeHtml(story.headline)}</h2>
+        <div class="small muted" style="margin-top:8px;">
           By <strong>${escapeHtml(story.reporter)}</strong> | ${escapeHtml(story.outlet)} · ${new Date(story.publishedAt).toLocaleString()}
         </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <a class="btn btn-primary btn-sm" href="${exchangeUrl}/?symbol=${encodeURIComponent(story.targetSymbol)}" target="_blank" rel="noopener" style="text-decoration:none;">Trade ${story.targetSymbol} ↗</a>
+      <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+        <a class="btn btn-primary btn-sm" href="${exchangeUrl}/?symbol=${encodeURIComponent(story.targetSymbol)}" target="_blank" rel="noopener" style="text-decoration:none;">View ${story.targetSymbol} on 0xExchange ↗</a>
         <button class="btn btn-ghost btn-sm" id="btn-close-article">✕</button>
       </div>
     </div>
@@ -339,24 +383,24 @@ async function openArticleModal(storyId) {
     <div class="article-body">${renderClickableStoryBody(story.context)}</div>
 
     <div class="outcome-box">
-      <div class="small muted"><strong>Expected Economic Outcome:</strong></div>
+      <div class="small muted"><strong>Analyst Outlook:</strong></div>
       <div>${escapeHtml(story.expectedOutcome)}</div>
     </div>
 
     <div class="impact-box">
-      <div class="small muted" style="margin-bottom:4px;"><strong>Live 0xExchange Price Impact:</strong></div>
+      <div class="small muted" style="margin-bottom:4px;"><strong>Market Reaction on 0xExchange:</strong></div>
       ${impactHtml}
     </div>
 
     <div class="badge-row" style="margin-bottom:14px;">
-      <span class="small muted">Tags:</span>
+      <span class="small muted">Topics:</span>
       ${story.tags.map((t) => `<button class="tag-btn" data-pick-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`).join('')}
     </div>
 
     ${
       related.length > 0
         ? `<div style="border-top:1px solid var(--border);padding-top:12px;">
-             <strong>Related Stories</strong>
+             <strong>Related Coverage</strong>
              ${related
                .map(
                  (r) => `<div class="related-item" data-open-related="${r.id}">
@@ -428,13 +472,13 @@ function bindEvents() {
       headers: { 'Content-Type': 'application/json' },
       body: '{}'
     });
-    showToast(`Published: ${res.story.headline}`);
+    showToast(`Now on the Wire: ${res.story.headline}`);
     await loadAll();
   });
 
   const runEdition = async () => {
     const res = await api('/api/news/daily-edition', { method: 'POST', body: '{}' });
-    showToast(`Published ${res.count}-story Daily Edition & updated 0xExchange prices!`);
+    showToast(`Daily Edition printed — ${res.count} new stories on the wire.`);
     await loadAll();
   };
   $('btn-quick-edition').addEventListener('click', runEdition);
@@ -457,7 +501,7 @@ function bindEvents() {
         context: $('ed-context').value.trim() || null
       })
     });
-    showToast(`Published & moved ${res.story.targetSymbol}!`);
+    showToast(`Breaking story published for ${res.story.targetSymbol}.`);
     $('ed-headline').value = '';
     $('ed-context').value = '';
     await loadAll();
@@ -466,12 +510,12 @@ function bindEvents() {
 
   $('btn-publish-earnings').addEventListener('click', async () => {
     const sym = $('earnings-symbol').value;
-    const res = await api('/api/news/earnings', {
+    await api('/api/news/earnings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ symbol: sym })
     });
-    showToast(`Published Quarterly Earnings Report for ${sym}!`);
+    showToast(`Quarterly earnings report published for ${sym}.`);
     await loadAll();
   });
 
@@ -508,5 +552,5 @@ async function init() {
 
 init().catch((err) => {
   console.error(err);
-  showToast(`0xNews error: ${err.message}`);
+  showToast(`Unable to load news wire: ${err.message}`);
 });
