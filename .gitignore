@@ -3,3 +3,5 @@ data/*.db-*
 node_modules/
 .DS_Store
 opex-core/
+.env
+.env.*

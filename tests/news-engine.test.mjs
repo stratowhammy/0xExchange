@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createServer } from '../server/index.mjs';
 import { createNewsServer } from '../news-engine/server.mjs';
 
@@ -113,6 +114,168 @@ describe('0xNews Engine & 0xExchange API Integration', () => {
     } finally {
       await news.close();
       await exchange.close();
+    }
+  });
+
+  it('4. Prewritten 40-story sequence covers all 24 securities and uses zero LLM calls when conditions do not trigger', async () => {
+    const mockCalls = [];
+    const mockDeepSeek = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      mockCalls.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+    await new Promise((r) => mockDeepSeek.listen(0, '127.0.0.1', r));
+    const mockUrl = `http://127.0.0.1:${mockDeepSeek.address().port}/v1/chat/completions`;
+
+    const exchange = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    const news = await createNewsServer({
+      dbPath: ':memory:',
+      port: 0,
+      exchangeUrl: exchange.url,
+      startScheduler: false,
+      seedInitial: false,
+      deepseekApiKey: 'test-deepseek-key',
+      deepseekApiUrl: mockUrl
+    });
+
+    try {
+      const qRes = await (await fetch(`${news.url}/api/queue`)).json();
+      assert.equal(qRes.summary.total, 40);
+      assert.equal(qRes.summary.queued, 40);
+      const uniqueSymbols = new Set(qRes.stories.map((q) => q.story.targetSymbol));
+      assert.equal(uniqueSymbols.size, 24, 'Prewritten calendar must cover all 24 exchange securities');
+
+      // Default DeepSeek model must be deepseek-v4-pro
+      const dsCfg = await (await fetch(`${news.url}/api/admin/deepseek`)).json();
+      assert.equal(dsCfg.model, 'deepseek-v4-pro');
+      assert.equal(dsCfg.hasApiKey, true);
+
+      // Publish S01 under normal baseline conditions -> should NOT call DeepSeek
+      const pub = await (
+        await fetch(`${news.url}/api/queue/publish-next`, { method: 'POST', body: '{}' })
+      ).json();
+      assert.equal(pub.story.storyKey, 'S01');
+      assert.equal(pub.wasRevised, false);
+      assert.equal(mockCalls.length, 0, 'Zero DeepSeek compute should be spent when no condition triggers');
+    } finally {
+      await news.close();
+      await exchange.close();
+      await new Promise((r) => mockDeepSeek.close(r));
+    }
+  });
+
+  it('5. Condition triggers JIT DeepSeek v4-pro rewrite, flags downstream stories without premature calls, and toggles to deepseek-flash', async () => {
+    const mockCalls = [];
+    const mockDeepSeek = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const promptPayload = JSON.parse(body.messages[1].content);
+      mockCalls.push({ model: body.model, payload: promptPayload });
+
+      const storyKey = promptPayload.story.storyKey;
+      const sym = promptPayload.story.targetSymbol;
+      const responseObj = {
+        headline: `[Revised ${storyKey}] Live Market Update on ${sym}`,
+        summary: `Revised summary for ${storyKey} reflecting live market conditions.`,
+        context: `${promptPayload.editorialGuidelines.preserveCompanyMarkdownLink} saw updated live market action in ${storyKey}.\n\nTraders adjusted positions after live conditions shifted on 0xExchange.\n\nAnalysts will track follow-through across the next trading session.`,
+        expectedOutcome: `Updated outlook for ${sym} following live revision.`,
+        updatedTags: [...promptPayload.story.tags, 'RevisedLive'],
+        updatedDirection: promptPayload.story.direction,
+        updatedIntensityWeight: promptPayload.story.intensityWeight,
+        changeSummary: `Adjusted ${storyKey} for live market conditions.`,
+        alteredFacts: [`${storyKey} revised using ${body.model}`],
+        downstreamImpactFlag: true,
+        downstreamRevisionGuidance: `Reference revised ${storyKey} market conditions when publishing follow-ups.`
+      };
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(responseObj) } }]
+        })
+      );
+    });
+    await new Promise((r) => mockDeepSeek.listen(0, '127.0.0.1', r));
+    const mockUrl = `http://127.0.0.1:${mockDeepSeek.address().port}/v1/chat/completions`;
+
+    const exchange = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    const news = await createNewsServer({
+      dbPath: ':memory:',
+      port: 0,
+      exchangeUrl: exchange.url,
+      startScheduler: false,
+      seedInitial: false,
+      deepseekApiKey: 'test-deepseek-key',
+      deepseekApiUrl: mockUrl
+    });
+
+    try {
+      // Push NRG price above 96 Δ to trigger S02's price_above condition
+      const nrgState = exchange.exchange.marketStates.get('NRG');
+      nrgState.currentPrice = 102.5;
+      exchange.exchange.store.upsertMarketState(nrgState);
+
+      // Preview schema before publishing S02
+      const schemaPreview = await (await fetch(`${news.url}/api/queue/S02/schema`)).json();
+      assert.equal(schemaPreview.shouldRevise, true);
+      assert.ok(schemaPreview.triggeredConditions.some((c) => c.id === 'nrg_price_already_high'));
+      assert.equal(schemaPreview.payload.schemaVersion, 'revision_request_v1');
+      assert.equal(mockCalls.length, 0, 'Previewing schema must not call DeepSeek');
+
+      // Publish S02 -> JIT revision fires using default deepseek-v4-pro
+      const pubS02 = await (
+        await fetch(`${news.url}/api/queue/S02/publish`, { method: 'POST', body: '{}' })
+      ).json();
+      assert.equal(pubS02.wasRevised, true);
+      assert.equal(pubS02.story.wasRevised, true);
+      assert.equal(pubS02.revision.modelUsed, 'deepseek-v4-pro');
+      assert.equal(mockCalls.length, 1);
+      assert.equal(mockCalls[0].model, 'deepseek-v4-pro');
+      assert.equal(mockCalls[0].payload.schemaVersion, 'revision_request_v1');
+
+      // Downstream stories referencing S02 (like S04, S05, S10) must be flagged WITHOUT premature DeepSeek calls
+      assert.ok(pubS02.flaggedDownstream.includes('S04'));
+      assert.ok(pubS02.flaggedDownstream.includes('S10'));
+      assert.equal(mockCalls.length, 1, 'Flagging downstream stories must NOT trigger premature LLM calls');
+
+      const qAfter = await (await fetch(`${news.url}/api/queue`)).json();
+      const s04Row = qAfter.stories.find((q) => q.storyKey === 'S04');
+      assert.equal(s04Row.needsRevision, true);
+      assert.ok(s04Row.revisionReasons.some((r) => r.type === 'UPSTREAM_STORY_ALTERED' && r.sourceStoryKey === 'S02'));
+
+      // Admin toggles model to deepseek-flash
+      const toggleRes = await (
+        await fetch(`${news.url}/api/admin/deepseek`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'deepseek-flash' })
+        })
+      ).json();
+      assert.equal(toggleRes.model, 'deepseek-flash');
+
+      // Publish flagged downstream story S04 -> JIT revision runs now with deepseek-flash and includes upstreamChanges from S02
+      const pubS04 = await (
+        await fetch(`${news.url}/api/queue/S04/publish`, { method: 'POST', body: '{}' })
+      ).json();
+      assert.equal(pubS04.wasRevised, true);
+      assert.equal(pubS04.revision.modelUsed, 'deepseek-flash');
+      assert.equal(mockCalls.length, 2);
+      assert.equal(mockCalls[1].model, 'deepseek-flash');
+      assert.ok(
+        mockCalls[1].payload.upstreamChanges.some((u) => u.sourceStoryKey === 'S02'),
+        'Downstream JIT revision payload must include upstream change log from S02'
+      );
+
+      // Revisions audit log records both revisions
+      const revLog = await (await fetch(`${news.url}/api/revisions`)).json();
+      assert.equal(revLog.length, 2);
+    } finally {
+      await news.close();
+      await exchange.close();
+      await new Promise((r) => mockDeepSeek.close(r));
     }
   });
 });

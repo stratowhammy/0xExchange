@@ -43,6 +43,44 @@ export class ExchangeBridge {
     };
   }
 
+  /**
+   * Fetches a live point-in-time market, supply/commodity, macro central-bank,
+   * and recent-event snapshot from 0xExchange for JIT story condition evaluation.
+   */
+  async fetchMarketSnapshot() {
+    const [assetsRes, cbRes, eventsRes] = await Promise.all([
+      this.fetchAssets(),
+      fetch(`${this.exchangeUrl}/api/sim/central-bank/state`, { signal: AbortSignal.timeout(2500) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`${this.exchangeUrl}/api/sim/events?limit=12`, { signal: AbortSignal.timeout(2500) })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => [])
+    ]);
+
+    const marketsBySymbol = {};
+    for (const m of assetsRes.markets) {
+      marketsBySymbol[m.symbol] = m;
+    }
+
+    const macroPolicy = cbRes
+      ? {
+          policyRate: Number.isFinite(Number(cbRes.policyRate)) ? Number(cbRes.policyRate) : null,
+          inflationCpi: Number.isFinite(Number(cbRes.inflationCpi)) ? Number(cbRes.inflationCpi) : null,
+          gdpGrowth: Number.isFinite(Number(cbRes.gdpGrowth)) ? Number(cbRes.gdpGrowth) : null
+        }
+      : { policyRate: null, inflationCpi: null, gdpGrowth: null };
+
+    return {
+      connected: assetsRes.connected,
+      snapshotAt: new Date().toISOString(),
+      markets: assetsRes.markets,
+      marketsBySymbol,
+      macroPolicy,
+      recentEvents: Array.isArray(eventsRes) ? eventsRes : []
+    };
+  }
+
   async dispatchStoryImpact(story) {
     try {
       const res = await fetch(`${this.exchangeUrl}/api/sim/news/impact`, {

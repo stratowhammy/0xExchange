@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { NewsService } from './engine/news-service.mjs';
+import { DEEPSEEK_REVISION_SCHEMA } from './engine/revision-schema.mjs';
 import { NPCS, OUTLETS, REPORTERS } from './engine/story-generator.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -67,14 +68,20 @@ export async function createNewsServer({
   newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8095)}`,
   startScheduler = true,
   seedInitial = true,
-  autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000)
+  autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000),
+  deepseekModel = process.env.DEEPSEEK_MODEL || null,
+  deepseekApiKey = process.env.DEEPSEEK_API_KEY || null,
+  deepseekApiUrl = process.env.DEEPSEEK_API_URL || 'https://api.deepseek.com/v1/chat/completions'
 } = {}) {
   const newsService = new NewsService({
     dbPath,
     exchangeUrl,
     newsBaseUrl,
     seedInitial,
-    autoIntervalMs
+    autoIntervalMs,
+    deepseekModel,
+    deepseekApiKey,
+    deepseekApiUrl
   });
   if (startScheduler) {
     newsService.startScheduler();
@@ -103,7 +110,9 @@ export async function createNewsServer({
           service: '0xNews Engine',
           exchangeUrl: newsService.bridge.exchangeUrl,
           exchangeConnected: exchangeStatus.connected,
-          storyCount: newsService.store.countStories()
+          storyCount: newsService.store.countStories(),
+          queueSummary: newsService.getQueueSummary(),
+          deepseekModel: newsService.getDeepSeekConfig().model
         });
       }
 
@@ -135,7 +144,9 @@ export async function createNewsServer({
           markets: exchangeStatus.markets,
           schedule: newsService.getScheduleState(),
           storyCount: newsService.store.countStories(),
-          activeArcs: newsService.store.getActiveArcs()
+          activeArcs: newsService.store.getActiveArcs(),
+          queueSummary: newsService.getQueueSummary(),
+          deepseek: newsService.getDeepSeekConfig()
         });
       }
 
@@ -149,6 +160,66 @@ export async function createNewsServer({
 
       if (method === 'GET' && pathname === '/api/arcs') {
         return sendJson(res, 200, newsService.store.getAllArcs(40));
+      }
+
+      if (method === 'GET' && pathname === '/api/schema/deepseek') {
+        return sendJson(res, 200, DEEPSEEK_REVISION_SCHEMA);
+      }
+
+      if (method === 'GET' && pathname === '/api/admin/deepseek') {
+        return sendJson(res, 200, newsService.getDeepSeekConfig());
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/deepseek') {
+        const body = await parseJsonBody(req);
+        const cfg = newsService.setDeepSeekConfig({
+          model: body.model,
+          apiKey: body.apiKey,
+          apiUrl: body.apiUrl
+        });
+        return sendJson(res, 200, cfg);
+      }
+
+      if (method === 'GET' && pathname === '/api/queue') {
+        return sendJson(res, 200, {
+          summary: newsService.getQueueSummary(),
+          stories: newsService.getQueue()
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/queue/publish-next') {
+        const body = await parseJsonBody(req);
+        const result = await newsService.publishNextQueuedStory({
+          forceRevision: Boolean(body.forceRevision)
+        });
+        return sendJson(res, 201, result);
+      }
+
+      if (method === 'GET' && pathname.startsWith('/api/queue/') && pathname.endsWith('/schema')) {
+        const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/schema'.length));
+        const preview = await newsService.previewRevisionSchema(key);
+        return sendJson(res, 200, preview);
+      }
+
+      if (method === 'POST' && pathname.startsWith('/api/queue/') && pathname.endsWith('/publish')) {
+        const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/publish'.length));
+        const body = await parseJsonBody(req);
+        const result = await newsService.publishQueuedStoryByKey(key, {
+          forceRevision: Boolean(body.forceRevision)
+        });
+        return sendJson(res, 201, result);
+      }
+
+      if (method === 'POST' && pathname.startsWith('/api/queue/') && pathname.endsWith('/flag')) {
+        const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/flag'.length));
+        const body = await parseJsonBody(req);
+        const updated = newsService.flagQueuedStory(key, body.reason);
+        return sendJson(res, 200, updated);
+      }
+
+      if (method === 'GET' && pathname === '/api/revisions') {
+        const limit = Number(urlObj.searchParams.get('limit') || 50);
+        return sendJson(res, 200, newsService.getRevisions(limit));
       }
 
       if (method === 'GET' && pathname === '/api/news') {
@@ -235,6 +306,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`0xNews Engine (Separate Newspaper & Market Impact Server) running at ${url}`);
       console.log(`  - Connected 0xExchange Target: ${newsService.bridge.exchangeUrl}`);
       console.log(`  - Seeded Stories: ${newsService.store.countStories()}`);
+      console.log(`  - Prewritten Queue: ${newsService.getQueueSummary().queued}/${newsService.getQueueSummary().total} queued`);
+      console.log(`  - DeepSeek Rewrite Model: ${newsService.getDeepSeekConfig().model}`);
     })
     .catch((err) => {
       console.error('Failed to start 0xNews Engine:', err);

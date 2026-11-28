@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xNews — The AI Markets Chronicle</title>
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -205,11 +205,65 @@
 
           <div class="panel">
             <div class="panel-header">
+              <h3>Copy-Desk Rewrite Engine (DeepSeek)</h3>
+              <span class="badge" id="deepseek-key-badge">Checking…</span>
+            </div>
+            <div class="panel-body">
+              <p class="small muted" style="margin-top:0;">Revises flagged or condition-triggered prewritten stories immediately before publication using live market &amp; supply data.</p>
+              <div class="field" style="margin-bottom:10px;">
+                <label>Active DeepSeek Model</label>
+                <div class="inline-row">
+                  <button type="button" class="btn-chip active" data-deepseek-model="deepseek-v4-pro">deepseek-v4-pro (Default)</button>
+                  <button type="button" class="btn-chip" data-deepseek-model="deepseek-flash">deepseek-flash</button>
+                </div>
+              </div>
+              <div class="inline-row">
+                <input type="password" id="deepseek-key-input" placeholder="Set DeepSeek API key (session only)…" style="flex:1;min-width:160px;" />
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-save-deepseek-key">Save Key</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
               <h3>Featured Analysts &amp; Industry Sources</h3>
             </div>
             <div class="panel-body npc-list" id="npc-cast-list"></div>
           </div>
         </div>
+      </div>
+
+      <!-- Prewritten Release Sequence & Revision Watch -->
+      <div class="panel" style="margin-top:18px;">
+        <div class="panel-header" style="flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3>Prewritten Release Sequence &amp; Revision Watch</h3>
+            <div class="small muted" id="queue-summary-line">Loading release calendar…</div>
+          </div>
+          <div class="inline-row">
+            <select id="queue-filter">
+              <option value="ALL">All Scheduled Stories</option>
+              <option value="QUEUED">Queued Only</option>
+              <option value="FLAGGED">Flagged for Revision</option>
+              <option value="E1">Edition 1</option>
+              <option value="E2">Edition 2</option>
+              <option value="E3">Edition 3</option>
+              <option value="E4">Edition 4</option>
+              <option value="E5">Edition 5</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-publish-next-queued">Publish Next in Sequence</button>
+          </div>
+        </div>
+        <div class="panel-body queue-list" id="release-queue-list"></div>
+      </div>
+
+      <!-- Recent Revisions & Continuity Log -->
+      <div class="panel" style="margin-top:16px;">
+        <div class="panel-header">
+          <h3>Pre-Publish Revision &amp; Continuity Log</h3>
+          <span class="small muted">Just-in-time changes &amp; downstream flags</span>
+        </div>
+        <div class="panel-body" id="revisions-log-list"></div>
       </div>
     </section>
   </main>
@@ -219,6 +273,11 @@
     <div class="article-modal" id="article-modal-content"></div>
   </div>
 
-  <script src="/app.js?v=2" type="module"></script>
+  <!-- DeepSeek Schema Inspector Modal -->
+  <div class="modal-backdrop hidden" id="schema-modal">
+    <div class="article-modal" id="schema-modal-content"></div>
+  </div>
+
+  <script src="/app.js?v=3" type="module"></script>
 </body>
 </html>

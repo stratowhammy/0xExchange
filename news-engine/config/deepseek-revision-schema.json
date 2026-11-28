@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "0xNews DeepSeek Pre-Publish Story Revision Schema",
+  "version": "1.0",
+  "supportedModels": ["deepseek-v4-pro", "deepseek-flash"],
+  "defaultModel": "deepseek-v4-pro",
+  "description": "Structured input/output contract fed to DeepSeek immediately prior to publishing a prewritten 0xNews story whenever live market conditions, supply/commodity metrics, macro policy rates, or referenced upstream stories have changed.",
+  "requestSchema": {
+    "type": "object",
+    "required": [
+      "schemaVersion",
+      "model",
+      "story",
+      "liveMarketContext",
+      "triggeredConditions",
+      "upstreamChanges",
+      "editorialGuidelines"
+    ],
+    "properties": {
+      "schemaVersion": { "const": "revision_request_v1" },
+      "model": { "enum": ["deepseek-v4-pro", "deepseek-flash"] },
+      "story": {
+        "type": "object",
+        "required": [
+          "storyKey",
+          "sequenceOrder",
+          "editionDay",
+          "slotType",
+          "targetSymbol",
+          "targetName",
+          "targetSector",
+          "direction",
+          "intensityWeight",
+          "impactScope",
+          "competitorInversion",
+          "outlet",
+          "outletStance",
+          "reporter",
+          "reporterStyle",
+          "featuredSource",
+          "tags",
+          "dependsOn",
+          "headline",
+          "summary",
+          "context",
+          "expectedOutcome"
+        ],
+        "properties": {
+          "storyKey": { "type": "string" },
+          "sequenceOrder": { "type": "integer" },
+          "editionDay": { "type": "integer" },
+          "slotType": { "enum": ["HEADLINE", "MULTIDAY", "SINGLE"] },
+          "arcKey": { "type": ["string", "null"] },
+          "arcDay": { "type": ["integer", "null"] },
+          "arcDuration": { "type": ["integer", "null"] },
+          "targetSymbol": { "type": "string" },
+          "targetName": { "type": "string" },
+          "targetSector": { "type": "string" },
+          "direction": { "enum": ["UP", "DOWN"] },
+          "intensityWeight": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "impactScope": { "enum": ["COMPANY", "SECTOR"] },
+          "competitorInversion": { "type": "boolean" },
+          "outlet": { "type": "string" },
+          "outletStance": { "type": "string" },
+          "reporter": { "type": "string" },
+          "reporterStyle": { "type": "string" },
+          "featuredSource": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "title": { "type": "string" },
+              "institution": { "type": "string" }
+            }
+          },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "dependsOn": { "type": "array", "items": { "type": "string" } },
+          "headline": { "type": "string" },
+          "summary": { "type": "string" },
+          "context": { "type": "string" },
+          "expectedOutcome": { "type": "string" }
+        }
+      },
+      "liveMarketContext": {
+        "type": "object",
+        "required": ["snapshotAt", "targetAsset", "supplyAndCommodities", "macroPolicy", "recentEvents"],
+        "properties": {
+          "snapshotAt": { "type": "string", "format": "date-time" },
+          "targetAsset": {
+            "type": "object",
+            "properties": {
+              "symbol": { "type": "string" },
+              "name": { "type": "string" },
+              "currentPrice": { "type": "number" },
+              "initialPrice": { "type": "number" },
+              "pctFromInitial": { "type": "number" },
+              "changePct": { "type": "number" },
+              "bestBid": { "type": ["number", "null"] },
+              "bestAsk": { "type": ["number", "null"] },
+              "momentumBias": { "type": ["number", "null"] }
+            }
+          },
+          "supplyAndCommodities": {
+            "type": "object",
+            "description": "Live prices and percentage moves for core supply-chain benchmarks (NRG, CMP, ASTR, OHM, ZTA, FLUX)."
+          },
+          "macroPolicy": {
+            "type": "object",
+            "properties": {
+              "policyRate": { "type": ["number", "null"] },
+              "inflationCpi": { "type": ["number", "null"] },
+              "gdpGrowth": { "type": ["number", "null"] }
+            }
+          },
+          "recentEvents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "eventType": { "type": "string" },
+                "symbol": { "type": ["string", "null"] },
+                "headline": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "triggeredConditions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "type", "severity", "reason", "observedValue", "expectedRule", "editorialDirective"],
+          "properties": {
+            "id": { "type": "string" },
+            "type": { "type": "string" },
+            "symbol": { "type": ["string", "null"] },
+            "severity": { "enum": ["LOW", "MEDIUM", "HIGH"] },
+            "reason": { "type": "string" },
+            "observedValue": {},
+            "expectedRule": { "type": "string" },
+            "editorialDirective": { "type": "string" }
+          }
+        }
+      },
+      "upstreamChanges": {
+        "type": "array",
+        "description": "Structured change notes from previously published stories referenced by dependsOn or the same Following Story arc.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "sourceStoryKey": { "type": "string" },
+            "originalHeadline": { "type": "string" },
+            "revisedHeadline": { "type": "string" },
+            "changeSummary": { "type": "string" },
+            "alteredFacts": { "type": "array", "items": { "type": "string" } },
+            "downstreamRevisionGuidance": { "type": "string" },
+            "revisedAt": { "type": "integer" }
+          }
+        }
+      },
+      "editorialGuidelines": {
+        "type": "object",
+        "properties": {
+          "audience": { "type": "string" },
+          "currencySymbol": { "const": "Δ" },
+          "preserveCompanyMarkdownLink": { "type": "string" },
+          "requiredTags": { "type": "array", "items": { "type": "string" } },
+          "forbiddenDeveloperTerms": { "type": "array", "items": { "type": "string" } },
+          "paragraphCount": { "type": "integer" }
+        }
+      }
+    }
+  },
+  "responseSchema": {
+    "type": "object",
+    "required": [
+      "headline",
+      "summary",
+      "context",
+      "expectedOutcome",
+      "updatedTags",
+      "updatedDirection",
+      "updatedIntensityWeight",
+      "changeSummary",
+      "alteredFacts",
+      "downstreamImpactFlag",
+      "downstreamRevisionGuidance"
+    ],
+    "properties": {
+      "headline": { "type": "string", "minLength": 12 },
+      "summary": { "type": "string", "minLength": 15 },
+      "context": { "type": "string", "minLength": 80 },
+      "expectedOutcome": { "type": "string", "minLength": 15 },
+      "updatedTags": { "type": "array", "items": { "type": "string" } },
+      "updatedDirection": { "enum": ["UP", "DOWN"] },
+      "updatedIntensityWeight": { "type": "integer", "minimum": 1, "maximum": 5 },
+      "changeSummary": {
+        "type": "string",
+        "description": "Short 1-2 sentence newsroom note summarizing what changed and why."
+      },
+      "alteredFacts": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Concrete bullet list of updated facts, numbers, or narrative premises."
+      },
+      "downstreamImpactFlag": {
+        "type": "boolean",
+        "description": "True if subsequent stories referencing this story should be flagged for JIT revision before publication."
+      },
+      "downstreamRevisionGuidance": {
+        "type": "string",
+        "description": "Specific continuity instructions passed to downstream queued stories if downstreamImpactFlag is true."
+      }
+    }
+  }
+}
