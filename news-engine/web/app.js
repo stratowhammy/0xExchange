@@ -60,6 +60,13 @@ function formatArcLabel(type) {
   return String(type).toUpperCase() === 'HEADLINE' ? 'Cover Story' : 'Following';
 }
 
+function formatDurationShort(ms) {
+  const sec = Math.max(1, Math.round(Number(ms || 0) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const mins = Math.round(sec / 60);
+  return `${mins} min`;
+}
+
 function renderClickableStoryBody(rawText) {
   const escaped = escapeHtml(rawText || '');
   // Convert markdown [Text](https://...) links safely into clickable anchor links
@@ -144,11 +151,29 @@ function renderHeader() {
   }
 
   const sched = state.status.schedule;
-  const mins = Math.round(sched.autoIntervalMs / 60000);
-  $('auto-status-pill').textContent = sched.paused
-    ? 'Wire Updates: Paused'
-    : `Wire Dispatch: Every ${mins} min`;
+  const mult = Number(sched.simSpeedMultiplier || 1);
+  const effectiveLabel = formatDurationShort(sched.effectiveIntervalMs || sched.autoIntervalMs);
+  const baseLabel = formatDurationShort(sched.autoIntervalMs);
+  if (sched.paused) {
+    $('auto-status-pill').textContent = 'Wire Updates: Paused';
+  } else if (sched.syncWithSimSpeed && sched.simPaused) {
+    $('auto-status-pill').textContent = 'Wire Updates: Paused (Market Paused)';
+  } else if (sched.syncWithSimSpeed && mult !== 1) {
+    $('auto-status-pill').textContent = `Wire Dispatch: Every ${effectiveLabel} (Synced ${mult}x)`;
+  } else {
+    $('auto-status-pill').textContent = `Wire Dispatch: Every ${effectiveLabel} (${mult}x)`;
+  }
   $('btn-news-pause').textContent = sched.paused ? 'Resume Wire' : 'Pause Wire';
+
+  const syncBadge = $('schedule-sync-badge');
+  if (syncBadge) {
+    syncBadge.textContent = sched.simPaused ? `Market Paused (${mult}x)` : `Synced ${mult}x`;
+    syncBadge.className = `badge ${sched.simPaused ? 'badge-arc' : 'badge-up'}`;
+  }
+  const syncNote = $('schedule-sync-note');
+  if (syncNote) {
+    syncNote.textContent = `Synced with 0xExchange (${mult}x speed): ${baseLabel} simulated interval releases every ${effectiveLabel} real time.`;
+  }
 
   document.querySelectorAll('[data-news-ms]').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.newsMs) === sched.autoIntervalMs);
@@ -251,6 +276,62 @@ function renderStoryCard(s, isLead = false) {
   `;
 }
 
+function renderFollowingSubcard(s) {
+  const dirClass = s.direction === 'UP' ? 'badge-up' : 'badge-down';
+  const arcBadge = s.arcType
+    ? `<span class="badge badge-arc">${formatArcLabel(s.arcType).toUpperCase()} · DAY ${s.arcDay}/${s.arcDuration}</span>`
+    : '';
+  return `
+    <article class="following-subcard" data-story-id="${s.id}">
+      <div class="story-kicker">${escapeHtml(s.targetSector)} · ${escapeHtml(s.outlet)}</div>
+      <div class="badge-row">
+        <span class="badge">${s.targetSymbol}</span>
+        <span class="badge ${dirClass}">${formatSentiment(s.direction, s.intensityWeight)}</span>
+        ${arcBadge}
+      </div>
+      <h4>${escapeHtml(s.headline)}</h4>
+      <div class="byline">By <strong>${escapeHtml(s.reporter)}</strong> · ${new Date(s.publishedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+      <p class="story-summary">${escapeHtml(s.summary)}</p>
+      <div class="impact-strip">${formatImpactSummary(s)}</div>
+    </article>
+  `;
+}
+
+function selectTopFollowingStories(filtered, leadId, maxCount = 4) {
+  const candidates = filtered.filter((s) => s.id !== leadId && Boolean(s.arcType));
+  if (candidates.length === 0) return [];
+
+  // Rank candidates favoring the latest chapter of each active Following Story,
+  // ordered by importance (Cover Story + intensity) and recency.
+  const latestByArc = new Map();
+  const extras = [];
+  for (const s of candidates) {
+    const key = s.arcId || `story_${s.id}`;
+    const existing = latestByArc.get(key);
+    if (!existing || s.publishedAt > existing.publishedAt) {
+      if (existing) extras.push(existing);
+      latestByArc.set(key, s);
+    } else {
+      extras.push(s);
+    }
+  }
+
+  const sortByImportanceAndRecency = (a, b) => {
+    const scoreA = (a.arcType === 'HEADLINE' ? 2 : 0) + (a.intensityWeight || 3);
+    const scoreB = (b.arcType === 'HEADLINE' ? 2 : 0) + (b.intensityWeight || 3);
+    // Prioritize stories published recently while letting higher-impact stories rise first
+    const timeBucketA = Math.floor((a.publishedAt || 0) / (60 * 60 * 1000));
+    const timeBucketB = Math.floor((b.publishedAt || 0) / (60 * 60 * 1000));
+    if (timeBucketB !== timeBucketA) return timeBucketB - timeBucketA;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    return (b.publishedAt || 0) - (a.publishedAt || 0);
+  };
+
+  const primary = Array.from(latestByArc.values()).sort(sortByImportanceAndRecency);
+  const secondary = extras.sort(sortByImportanceAndRecency);
+  return [...primary, ...secondary].slice(0, maxCount);
+}
+
 function renderFrontPage() {
   const filtered = getFilteredStories();
   const clearBtn = $('btn-clear-tag');
@@ -262,14 +343,43 @@ function renderFrontPage() {
     ? renderStoryCard(lead, true)
     : '<div class="lead-card"><h2>No stories match the current filters.</h2></div>';
 
-  const rest = lead ? filtered.filter((s) => s.id !== lead.id) : [];
+  // Directly below the main front-page headline, showcase the most important & recent Following Stories
+  const topFollowing = lead ? selectTopFollowingStories(filtered, lead.id, 4) : [];
+  const followingIds = new Set(topFollowing.map((s) => s.id));
+  const leadFollowingSlot = $('lead-following-slot');
+  if (leadFollowingSlot) {
+    leadFollowingSlot.innerHTML =
+      topFollowing.length > 0
+        ? `
+          <div class="lead-following-section">
+            <div class="lead-following-header">
+              <h3>Following Stories · Top Updates</h3>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-see-all-following">All Following Stories →</button>
+            </div>
+            <div class="lead-following-grid">
+              ${topFollowing.map((s) => renderFollowingSubcard(s)).join('')}
+            </div>
+          </div>
+        `
+        : '';
+    $('btn-see-all-following')?.addEventListener('click', () => switchView('arcs'));
+  }
+
+  const rest = lead ? filtered.filter((s) => s.id !== lead.id && !followingIds.has(s.id)) : [];
   $('stories-grid').innerHTML = rest.map((s) => renderStoryCard(s, false)).join('');
 
-  const activeArcs = state.arcs.filter((a) => a.active);
+  const activeArcs = state.arcs
+    .filter((a) => a.active)
+    .sort((a, b) => {
+      if (a.type === 'HEADLINE' && b.type !== 'HEADLINE') return -1;
+      if (b.type === 'HEADLINE' && a.type !== 'HEADLINE') return 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  const shownArcs = activeArcs.slice(0, 6);
   $('sidebar-arcs-list').innerHTML =
-    activeArcs.length === 0
+    shownArcs.length === 0
       ? '<div class="small muted">No developing stories yet. Click "Print Daily Edition" to launch today\'s top coverage.</div>'
-      : activeArcs
+      : shownArcs
           .map((a) => {
             const pct = Math.round((a.currentDay / a.duration) * 100);
             return `
@@ -657,6 +767,9 @@ function connectSSE() {
     await loadAll();
   });
   es.addEventListener('config', async () => {
+    await loadAll();
+  });
+  es.addEventListener('schedule', async () => {
     await loadAll();
   });
 }

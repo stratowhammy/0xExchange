@@ -212,7 +212,29 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       if (params.paused !== undefined) {
         scheduler.setPaused(params.paused === true || params.paused === 'true');
       }
-      return sendJson(res, 200, scheduler.getSchedule());
+      const schedule = scheduler.getSchedule();
+      exchange._emit('schedule', {
+        speedMultiplier: schedule.speedMultiplier,
+        paused: schedule.paused,
+        effectiveCycleMs: schedule.effectiveCycleMs,
+        slotSpacingMs: schedule.slotSpacingMs
+      });
+
+      // Fire-and-forget speed sync notification to standalone 0xNews service
+      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+      if (process.env.DISABLE_NEWS_SPEED_PUSH !== 'true') {
+        fetch(`${newsUrl}/api/news/sync-speed`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(1500),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            speedMultiplier: schedule.speedMultiplier,
+            paused: schedule.paused
+          })
+        }).catch(() => {});
+      }
+
+      return sendJson(res, 200, schedule);
     }
 
     if (method === 'POST' && pathname === '/api/sim/teacher/reset') {

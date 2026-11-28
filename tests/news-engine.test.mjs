@@ -278,4 +278,53 @@ describe('0xNews Engine & 0xExchange API Integration', () => {
       await new Promise((r) => mockDeepSeek.close(r));
     }
   });
+
+  it('6. News cycle synchronizes release pace with 0xExchange 60x simulator speed and pause state', async () => {
+    const exchange = await createServer({ dbPath: ':memory:', port: 0, startScheduler: false });
+    const news = await createNewsServer({
+      dbPath: ':memory:',
+      port: 0,
+      exchangeUrl: exchange.url,
+      startScheduler: false,
+      seedInitial: false,
+      autoIntervalMs: 20 * 60 * 1000 // 20 simulated minutes
+    });
+
+    try {
+      const beforeStatus = await (await fetch(`${news.url}/api/status`)).json();
+      assert.equal(beforeStatus.schedule.simSpeedMultiplier, 1);
+      assert.equal(beforeStatus.schedule.effectiveIntervalMs, 1200000);
+
+      // Admin cranks 0xExchange up to 60x speed
+      const speedRes = await fetch(`${exchange.url}/api/sim/teacher/speed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speedMultiplier: 60 })
+      });
+      assert.equal(speedRes.status, 200);
+
+      // Query 0xNews status (which syncs speed from 0xExchange) -> 20 min / 60 = 20s
+      const after60x = await (await fetch(`${news.url}/api/status`)).json();
+      assert.equal(after60x.schedule.simSpeedMultiplier, 60);
+      assert.equal(after60x.schedule.effectiveIntervalMs, 20000);
+      assert.equal(after60x.schedule.effectivePaused, false);
+
+      // Pause 0xExchange -> 0xNews pauses automatically
+      await fetch(`${exchange.url}/api/sim/teacher/speed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: true })
+      });
+      const afterPause = await (await fetch(`${news.url}/api/status`)).json();
+      assert.equal(afterPause.schedule.simPaused, true);
+      assert.equal(afterPause.schedule.effectivePaused, true);
+
+      // Front page HTML includes the Following Stories slot directly below the lead headline
+      const html = await (await fetch(`${news.url}/`)).text();
+      assert.ok(html.includes('id="lead-following-slot"'));
+    } finally {
+      await news.close();
+      await exchange.close();
+    }
+  });
 });

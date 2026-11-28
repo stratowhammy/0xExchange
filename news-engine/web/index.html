@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xNews — The AI Markets Chronicle</title>
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -81,7 +81,10 @@
       </div>
 
       <div class="frontpage-grid">
-        <div class="lead-col" id="lead-story-slot"></div>
+        <div class="lead-col">
+          <div id="lead-story-slot"></div>
+          <div id="lead-following-slot"></div>
+        </div>
         <aside class="arcs-sidebar">
           <div class="sidebar-header">
             <h3>Following Stories</h3>
@@ -191,9 +194,10 @@
           <div class="panel">
             <div class="panel-header">
               <h3>Wire Edition Schedule</h3>
+              <span class="badge badge-up" id="schedule-sync-badge">Synced 1x</span>
             </div>
             <div class="panel-body">
-              <p class="small muted">Controls how often new dispatches automatically arrive on the wire.</p>
+              <p class="small muted" id="schedule-sync-note">Automatically scales with 0xExchange simulator speed (at 60x, a 20 min interval releases every 20s).</p>
               <div class="inline-row">
                 <button class="btn-chip" data-news-ms="300000">Every 5 min</button>
                 <button class="btn-chip" data-news-ms="900000">Every 15 min</button>
@@ -278,6 +282,6 @@
     <div class="article-modal" id="schema-modal-content"></div>
   </div>
 
-  <script src="/app.js?v=3" type="module"></script>
+  <script src="/app.js?v=4" type="module"></script>
 </body>
 </html>

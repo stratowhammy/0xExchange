@@ -19,6 +19,33 @@ export class ExchangeBridge {
     );
   }
 
+  async fetchSchedule() {
+    try {
+      const res = await fetch(`${this.exchangeUrl}/api/sim/schedule`, {
+        signal: AbortSignal.timeout(2500)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          connected: true,
+          speedMultiplier: Number(data.speedMultiplier) || 1,
+          paused: Boolean(data.paused),
+          effectiveCycleMs: Number(data.effectiveCycleMs) || null,
+          slotSpacingMs: Number(data.slotSpacingMs) || null
+        };
+      }
+    } catch {
+      // Exchange temporarily unreachable
+    }
+    return {
+      connected: false,
+      speedMultiplier: null,
+      paused: null,
+      effectiveCycleMs: null,
+      slotSpacingMs: null
+    };
+  }
+
   async fetchAssets() {
     try {
       const res = await fetch(`${this.exchangeUrl}/api/sim/overview`, {
@@ -27,7 +54,11 @@ export class ExchangeBridge {
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.markets) && data.markets.length > 0) {
-          return { connected: true, markets: data.markets };
+          return {
+            connected: true,
+            markets: data.markets,
+            scheduleMeta: data.scheduleMeta || null
+          };
         }
       }
     } catch {
@@ -39,7 +70,8 @@ export class ExchangeBridge {
         ...a,
         currentPrice: a.initialPrice,
         changePct: 0
-      }))
+      })),
+      scheduleMeta: null
     };
   }
 

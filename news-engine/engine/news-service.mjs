@@ -44,10 +44,16 @@ export class NewsService {
     });
     this.autoIntervalMs = autoIntervalMs;
     this.paused = paused;
+    this.syncWithSimSpeed = true;
+    this.simSpeedMultiplier = 1;
+    this.simPaused = false;
+    this.lastSpeedSyncAt = null;
     this.subscribers = new Set();
     this.timer = null;
+    this.speedSyncTimer = null;
+    this._autoPublishing = false;
     this.lastAutoRunAt = null;
-    this.nextAutoRunAt = Date.now() + this.autoIntervalMs;
+    this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
 
     // Seed the ordered 40-story prewritten release sequence
     if (this.store.countQueuedStories() === 0 && Array.isArray(PREWRITTEN_CALENDAR.stories)) {
@@ -475,20 +481,82 @@ export class NewsService {
     }
   }
 
+  effectiveAutoIntervalMs() {
+    const mult = this.syncWithSimSpeed ? Math.max(0.1, Number(this.simSpeedMultiplier) || 1) : 1;
+    return Math.max(3000, Math.round(this.autoIntervalMs / mult));
+  }
+
+  applyExchangeSpeed({ speedMultiplier = null, paused = null } = {}) {
+    let changed = false;
+    const now = Date.now();
+    const prevEffective = this.effectiveAutoIntervalMs();
+
+    if (speedMultiplier !== null && speedMultiplier !== undefined) {
+      const nextMult = Number(speedMultiplier);
+      if (Number.isFinite(nextMult) && nextMult > 0 && nextMult <= 500 && nextMult !== this.simSpeedMultiplier) {
+        this.simSpeedMultiplier = nextMult;
+        changed = true;
+      }
+    }
+    if (paused !== null && paused !== undefined) {
+      const nextPaused = Boolean(paused);
+      if (nextPaused !== this.simPaused) {
+        this.simPaused = nextPaused;
+        changed = true;
+      }
+    }
+    this.lastSpeedSyncAt = now;
+
+    if (changed) {
+      const nextEffective = this.effectiveAutoIntervalMs();
+      // Rescale remaining wait proportionally so ramping 1x -> 60x immediately accelerates the next story
+      const remaining = Math.max(0, this.nextAutoRunAt - now);
+      const ratio = prevEffective > 0 ? Math.min(1, remaining / prevEffective) : 1;
+      const scaledRemaining = Math.max(1000, Math.round(nextEffective * ratio));
+      this.nextAutoRunAt = now + Math.min(nextEffective, scaledRemaining);
+      this._emit('schedule', this.getScheduleState());
+    }
+    return this.getScheduleState();
+  }
+
+  async syncExchangeSpeed() {
+    const sched = await this.bridge.fetchSchedule();
+    if (sched.connected) {
+      this.applyExchangeSpeed({
+        speedMultiplier: sched.speedMultiplier,
+        paused: sched.paused
+      });
+    }
+    return this.getScheduleState();
+  }
+
   startScheduler() {
     if (this.timer) return;
-    this.nextAutoRunAt = Date.now() + this.autoIntervalMs;
+    this.syncExchangeSpeed().catch(() => {});
+    this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
+
     this.timer = setInterval(() => {
-      if (this.paused) return;
+      if (this.paused || (this.syncWithSimSpeed && this.simPaused)) return;
+      if (this._autoPublishing) return;
       if (Date.now() >= this.nextAutoRunAt) {
+        this._autoPublishing = true;
         this.lastAutoRunAt = Date.now();
-        this.nextAutoRunAt = Date.now() + this.autoIntervalMs;
-        this.publishNextQueuedStory().catch((err) => {
-          console.error('[0xNews] Auto-publish error:', err.message);
-        });
+        this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
+        this.publishNextQueuedStory()
+          .catch((err) => {
+            console.error('[0xNews] Auto-publish error:', err.message);
+          })
+          .finally(() => {
+            this._autoPublishing = false;
+          });
       }
-    }, 1000);
+    }, 500);
     if (typeof this.timer.unref === 'function') this.timer.unref();
+
+    this.speedSyncTimer = setInterval(() => {
+      this.syncExchangeSpeed().catch(() => {});
+    }, 3000);
+    if (typeof this.speedSyncTimer.unref === 'function') this.speedSyncTimer.unref();
   }
 
   stopScheduler() {
@@ -496,27 +564,44 @@ export class NewsService {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.speedSyncTimer) {
+      clearInterval(this.speedSyncTimer);
+      this.speedSyncTimer = null;
+    }
   }
 
-  setSchedule({ intervalMs = null, paused = null } = {}) {
+  setSchedule({ intervalMs = null, paused = null, syncWithSimSpeed = null } = {}) {
     if (intervalMs !== null && intervalMs !== undefined) {
       const n = Number(intervalMs);
       if (!Number.isFinite(n) || n < 5000) throw new Error('intervalMs must be >= 5000');
       this.autoIntervalMs = n;
-      this.nextAutoRunAt = Date.now() + n;
+      this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
     }
     if (paused !== null && paused !== undefined) {
       this.paused = Boolean(paused);
     }
-    return this.getScheduleState();
+    if (syncWithSimSpeed !== null && syncWithSimSpeed !== undefined) {
+      this.syncWithSimSpeed = Boolean(syncWithSimSpeed);
+      this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
+    }
+    const sched = this.getScheduleState();
+    this._emit('schedule', sched);
+    return sched;
   }
 
   getScheduleState() {
+    const effectiveIntervalMs = this.effectiveAutoIntervalMs();
     return {
       autoIntervalMs: this.autoIntervalMs,
+      effectiveIntervalMs,
       paused: this.paused,
+      syncWithSimSpeed: this.syncWithSimSpeed,
+      simSpeedMultiplier: this.simSpeedMultiplier,
+      simPaused: this.simPaused,
+      effectivePaused: this.paused || (this.syncWithSimSpeed && this.simPaused),
       lastAutoRunAt: this.lastAutoRunAt,
-      nextAutoRunAt: this.nextAutoRunAt
+      nextAutoRunAt: this.nextAutoRunAt,
+      lastSpeedSyncAt: this.lastSpeedSyncAt
     };
   }
 

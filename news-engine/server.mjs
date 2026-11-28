@@ -138,6 +138,12 @@ export async function createNewsServer({
 
       if (method === 'GET' && pathname === '/api/status') {
         const exchangeStatus = await newsService.bridge.fetchAssets();
+        if (exchangeStatus.scheduleMeta) {
+          newsService.applyExchangeSpeed({
+            speedMultiplier: exchangeStatus.scheduleMeta.speedMultiplier,
+            paused: exchangeStatus.scheduleMeta.paused
+          });
+        }
         return sendJson(res, 200, {
           exchangeUrl: newsService.bridge.exchangeUrl,
           exchangeConnected: exchangeStatus.connected,
@@ -270,6 +276,15 @@ export async function createNewsServer({
       if (method === 'POST' && pathname === '/api/news/schedule') {
         const body = await parseJsonBody(req);
         const state = newsService.setSchedule(body);
+        return sendJson(res, 200, state);
+      }
+
+      if (method === 'POST' && pathname === '/api/news/sync-speed') {
+        const body = await parseJsonBody(req);
+        const state = newsService.applyExchangeSpeed({
+          speedMultiplier: body.speedMultiplier,
+          paused: body.paused
+        });
         return sendJson(res, 200, state);
       }
 
