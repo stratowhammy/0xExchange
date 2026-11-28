@@ -28,6 +28,25 @@ function sendCsv(res, filename, csvBody) {
   return true;
 }
 
+function pushNewsSync(schedule, exchange) {
+  const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+  if (process.env.DISABLE_NEWS_SPEED_PUSH === 'true') return;
+  const mh = exchange.marketHours ? exchange.marketHours.getStatus() : null;
+  fetch(`${newsUrl}/api/news/sync-speed`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(1500),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      speedMultiplier: schedule.speedMultiplier,
+      paused: schedule.paused,
+      marketHoursMode: mh ? mh.mode : 'ALWAYS_OPEN_24_7',
+      marketPhase: mh ? mh.phase : 'OPEN_24_7',
+      marketOpen: mh ? mh.marketOpen : true,
+      newsOpen: mh ? mh.newsOpen : true
+    })
+  }).catch(() => {});
+}
+
 export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
   const pathname = urlObj.pathname;
   const method = req.method;
@@ -40,7 +59,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-bb1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-hours1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
@@ -220,21 +239,60 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         slotSpacingMs: schedule.slotSpacingMs
       });
 
-      // Fire-and-forget speed sync notification to standalone 0xNews service
-      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
-      if (process.env.DISABLE_NEWS_SPEED_PUSH !== 'true') {
-        fetch(`${newsUrl}/api/news/sync-speed`, {
-          method: 'POST',
-          signal: AbortSignal.timeout(1500),
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            speedMultiplier: schedule.speedMultiplier,
-            paused: schedule.paused
-          })
-        }).catch(() => {});
-      }
+      // Fire-and-forget speed + operating hours sync notification to standalone 0xNews service
+      pushNewsSync(schedule, exchange);
 
       return sendJson(res, 200, schedule);
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/market-hours') {
+      const status = exchange.marketHours.getStatus();
+      return sendJson(res, 200, {
+        ...status,
+        recentOrders: exchange.store.getRecentAfterHoursOrders(40)
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/market-hours') {
+      const params = await parseRequestParams(req, urlObj);
+      const status = exchange.marketHours.setMode(params.mode);
+      const schedule = scheduler.getSchedule();
+      pushNewsSync(schedule, exchange);
+      return sendJson(res, 200, {
+        ok: true,
+        ...status,
+        recentOrders: exchange.store.getRecentAfterHoursOrders(40)
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/market-hours/drain-now') {
+      const drained = exchange.marketHours.drainAllNow();
+      return sendJson(res, 200, {
+        ok: true,
+        ...drained,
+        status: exchange.marketHours.getStatus()
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/backorders') {
+      const accountId = urlObj.searchParams.get('accountId') || null;
+      const limit = Number(urlObj.searchParams.get('limit') || 100);
+      return sendJson(res, 200, {
+        counts: exchange.store.getAfterHoursQueueCounts(),
+        orders: exchange.store.getRecentAfterHoursOrders(limit, accountId)
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/backorders/cancel') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = req.headers['x-account-id'] || params.accountId || null;
+      const cancelled = exchange.store.cancelAfterHoursOrder(Number(params.queueId), accountId);
+      if (!cancelled) {
+        return sendJson(res, 404, { error: `Queued order #${params.queueId} not found or already processed` });
+      }
+      const counts = exchange.store.getAfterHoursQueueCounts();
+      exchange._emit('backorder_queue', { action: 'CANCELLED', order: cancelled, queue: counts });
+      return sendJson(res, 200, { ok: true, order: cancelled, queue: counts });
     }
 
     if (method === 'GET' && pathname === '/api/sim/index') {
@@ -252,12 +310,42 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/index/buy') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'INDEX_BUY',
+            symbol: '0XAI',
+            payload: { amountDelta: Number(params.amountDelta) }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
       return sendJson(res, 201, exchange.buyIndexFund({ accountId, amountDelta: Number(params.amountDelta) }));
     }
 
     if (method === 'POST' && pathname === '/api/sim/index/sell') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'INDEX_SELL',
+            symbol: '0XAI',
+            payload: { shares: Number(params.shares) }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
       return sendJson(res, 200, exchange.sellIndexFund({ accountId, shares: Number(params.shares) }));
     }
 
@@ -283,6 +371,25 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/margin/open') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'MARGIN_OPEN',
+            symbol: params.symbol,
+            payload: {
+              side: params.side,
+              leverage: Number(params.leverage),
+              quantity: Number(params.quantity)
+            }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
       const result = exchange.margin.openPosition({
         accountId,
         symbol: params.symbol,
@@ -296,6 +403,22 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/margin/close') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const pos = exchange.store.getMarginPosition(params.positionId);
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'MARGIN_CLOSE',
+            symbol: pos?.symbol || 'VRTX',
+            payload: { positionId: params.positionId }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
       const result = exchange.margin.closePosition({
         accountId,
         positionId: params.positionId
@@ -311,6 +434,6 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     return false;
   } catch (err) {
-    return sendJson(res, 400, { error: err.message });
+    return sendJson(res, err.statusCode || 400, { error: err.message });
   }
 }

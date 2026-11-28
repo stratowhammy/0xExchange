@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xExchange — Securities &amp; Commodities Exchange</title>
   <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=9" />
+  <link rel="stylesheet" href="/styles.css?v=10" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -28,6 +28,10 @@
     </div>
 
     <div class="topbar-controls">
+      <div class="session-pill open" id="market-session-pill" title="Exchange Operating Session">
+        <span class="session-dot"></span>
+        <span id="market-session-label">24/7 Live</span>
+      </div>
       <div class="sse-status" id="sse-status">
         <span class="dot"></span>
         <span class="sse-label">Connecting...</span>
@@ -234,6 +238,8 @@
               <button class="side-btn sell" data-side="SELL">Sell <span class="ticket-ticker">VRTX</span></button>
             </div>
 
+            <div class="ticket-session-banner hidden" id="ticket-session-banner"></div>
+
             <form id="order-form" class="ticket-form">
               <div class="form-row-inline" id="spot-type-row">
                 <label>Order Type</label>
@@ -398,6 +404,33 @@
             Every 15 minutes (staggered by 37.5s per security at 1x), the exchange executes the resting BUY or SELL order closest to current price and replaces it with a new order 5% away from the new price.
           </p>
           <div class="schedule-table-wrap" id="schedule-table-wrap"></div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
+            <h3>Market &amp; News Operating Hours &amp; Pre-Open FIFO Queue</h3>
+            <span class="badge" id="mh-phase-badge">24/7 Continuous</span>
+          </div>
+          <div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div class="small muted mono" id="mh-et-clock">ET Clock: —</div>
+              <div class="inline-form">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-mh-drain-now">Process Queued Orders Now (FIFO)</button>
+              </div>
+            </div>
+            <div class="mh-mode-grid">
+              <button type="button" class="cb-mode-card active" data-operating-mode="ALWAYS_OPEN_24_7">
+                <strong>24/7 Continuous (Never Stop)</strong>
+                <span class="small muted">Markets, price ticks, autopilot, and 0xNews wire operate non-stop 24 hours a day, 7 days a week.</span>
+              </button>
+              <button type="button" class="cb-mode-card" data-operating-mode="MARKET_HOURS_MF">
+                <strong>Mon–Fri · 7:45 AM – 2:45 PM EST</strong>
+                <span class="small muted">Trading &amp; news halt outside Mon–Fri 7:45 AM–2:45 PM EST. After-hours orders queue in FIFO receipt order and drain evenly across 7:00–7:45 AM EST (no new orders accepted after 7:00 AM until 7:45 AM open).</span>
+              </button>
+            </div>
+            <div class="mh-queue-kpis" id="mh-queue-stats"></div>
+            <div class="schedule-table-wrap" id="mh-queue-table-wrap" style="max-height:220px;padding:0;"></div>
+          </div>
         </div>
 
         <div class="panel teacher-admin-panel">
@@ -586,6 +619,6 @@
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=12" type="module"></script>
+  <script src="/app.js?v=13" type="module"></script>
 </body>
 </html>

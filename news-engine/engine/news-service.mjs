@@ -47,6 +47,9 @@ export class NewsService {
     this.syncWithSimSpeed = true;
     this.simSpeedMultiplier = 1;
     this.simPaused = false;
+    this.marketHoursMode = 'ALWAYS_OPEN_24_7';
+    this.marketPhase = 'OPEN_24_7';
+    this.marketNewsOpen = true;
     this.lastSpeedSyncAt = null;
     this.subscribers = new Set();
     this.timer = null;
@@ -486,7 +489,14 @@ export class NewsService {
     return Math.max(3000, Math.round(this.autoIntervalMs / mult));
   }
 
-  applyExchangeSpeed({ speedMultiplier = null, paused = null } = {}) {
+  applyExchangeSpeed({
+    speedMultiplier = null,
+    paused = null,
+    marketHoursMode = null,
+    marketPhase = null,
+    newsOpen = null,
+    marketOpen = null
+  } = {}) {
     let changed = false;
     const now = Date.now();
     const prevEffective = this.effectiveAutoIntervalMs();
@@ -502,6 +512,22 @@ export class NewsService {
       const nextPaused = Boolean(paused);
       if (nextPaused !== this.simPaused) {
         this.simPaused = nextPaused;
+        changed = true;
+      }
+    }
+    if (marketHoursMode !== null && marketHoursMode !== undefined && marketHoursMode !== this.marketHoursMode) {
+      this.marketHoursMode = String(marketHoursMode);
+      changed = true;
+    }
+    if (marketPhase !== null && marketPhase !== undefined && marketPhase !== this.marketPhase) {
+      this.marketPhase = String(marketPhase);
+      changed = true;
+    }
+    const openFlag = newsOpen !== null && newsOpen !== undefined ? newsOpen : marketOpen;
+    if (openFlag !== null && openFlag !== undefined) {
+      const nextNewsOpen = Boolean(openFlag);
+      if (nextNewsOpen !== this.marketNewsOpen) {
+        this.marketNewsOpen = nextNewsOpen;
         changed = true;
       }
     }
@@ -522,9 +548,14 @@ export class NewsService {
   async syncExchangeSpeed() {
     const sched = await this.bridge.fetchSchedule();
     if (sched.connected) {
+      const mh = sched.marketHours;
       this.applyExchangeSpeed({
         speedMultiplier: sched.speedMultiplier,
-        paused: sched.paused
+        paused: sched.paused,
+        marketHoursMode: mh ? mh.mode : null,
+        marketPhase: mh ? mh.phase : null,
+        newsOpen: mh ? mh.newsOpen : null,
+        marketOpen: mh ? mh.marketOpen : null
       });
     }
     return this.getScheduleState();
@@ -536,7 +567,7 @@ export class NewsService {
     this.nextAutoRunAt = Date.now() + this.effectiveAutoIntervalMs();
 
     this.timer = setInterval(() => {
-      if (this.paused || (this.syncWithSimSpeed && this.simPaused)) return;
+      if (this.paused || (this.syncWithSimSpeed && (this.simPaused || !this.marketNewsOpen))) return;
       if (this._autoPublishing) return;
       if (Date.now() >= this.nextAutoRunAt) {
         this._autoPublishing = true;
@@ -598,7 +629,10 @@ export class NewsService {
       syncWithSimSpeed: this.syncWithSimSpeed,
       simSpeedMultiplier: this.simSpeedMultiplier,
       simPaused: this.simPaused,
-      effectivePaused: this.paused || (this.syncWithSimSpeed && this.simPaused),
+      marketHoursMode: this.marketHoursMode,
+      marketPhase: this.marketPhase,
+      marketNewsOpen: this.marketNewsOpen,
+      effectivePaused: this.paused || (this.syncWithSimSpeed && (this.simPaused || !this.marketNewsOpen)),
       lastAutoRunAt: this.lastAutoRunAt,
       nextAutoRunAt: this.nextAutoRunAt,
       lastSpeedSyncAt: this.lastSpeedSyncAt

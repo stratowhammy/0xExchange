@@ -194,6 +194,25 @@ export class ExchangeStore {
         value TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS after_hours_order_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id TEXT NOT NULL,
+        order_kind TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'QUEUED',
+        received_at INTEGER NOT NULL,
+        scheduled_for_at INTEGER,
+        executed_at INTEGER,
+        result_json TEXT,
+        error_message TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_after_hours_status_sched
+        ON after_hours_order_queue(status, scheduled_for_at ASC, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_after_hours_owner
+        ON after_hours_order_queue(account_id, id DESC);
     `);
   }
 
@@ -213,6 +232,7 @@ export class ExchangeStore {
       DELETE FROM treasury_bonds;
       DELETE FROM bond_transactions;
       DELETE FROM margin_positions;
+      DELETE FROM after_hours_order_queue;
     `);
   }
 
@@ -795,5 +815,132 @@ export class ExchangeStore {
           .prepare('SELECT * FROM margin_positions WHERE account_id = ? ORDER BY opened_at DESC LIMIT 100')
           .all(String(accountId));
     return rows.map((r) => this._mapMarginRow(r));
+  }
+
+  _mapQueuedOrderRow(r) {
+    if (!r) return null;
+    return {
+      queueId: Number(r.id),
+      accountId: r.account_id,
+      orderKind: r.order_kind,
+      symbol: r.symbol,
+      payload: JSON.parse(r.payload_json || '{}'),
+      status: r.status,
+      receivedAt: Number(r.received_at),
+      scheduledForAt: r.scheduled_for_at !== null && r.scheduled_for_at !== undefined ? Number(r.scheduled_for_at) : null,
+      executedAt: r.executed_at !== null && r.executed_at !== undefined ? Number(r.executed_at) : null,
+      result: r.result_json ? JSON.parse(r.result_json) : null,
+      errorMessage: r.error_message || null
+    };
+  }
+
+  enqueueAfterHoursOrder({ accountId, orderKind, symbol, payload, receivedAt = Date.now() }) {
+    const res = this.db.prepare(`
+      INSERT INTO after_hours_order_queue (account_id, order_kind, symbol, payload_json, status, received_at)
+      VALUES (?, ?, ?, ?, 'QUEUED', ?)
+    `).run(String(accountId), String(orderKind), String(symbol).toUpperCase(), JSON.stringify(payload || {}), Number(receivedAt));
+    return this.getAfterHoursOrder(Number(res.lastInsertRowid));
+  }
+
+  getAfterHoursOrder(queueId) {
+    return this._mapQueuedOrderRow(
+      this.db.prepare('SELECT * FROM after_hours_order_queue WHERE id = ?').get(Number(queueId))
+    );
+  }
+
+  getAfterHoursOrdersByStatus(statuses = ['QUEUED'], limit = 5000) {
+    const list = Array.isArray(statuses) ? statuses : [statuses];
+    const ph = list.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(`SELECT * FROM after_hours_order_queue WHERE status IN (${ph}) ORDER BY id ASC LIMIT ?`)
+      .all(...list, Number(limit));
+    return rows.map((r) => this._mapQueuedOrderRow(r));
+  }
+
+  getRecentAfterHoursOrders(limit = 50, accountId = null) {
+    const rows = accountId
+      ? this.db
+          .prepare('SELECT * FROM after_hours_order_queue WHERE account_id = ? ORDER BY id DESC LIMIT ?')
+          .all(String(accountId), Number(limit))
+      : this.db.prepare('SELECT * FROM after_hours_order_queue ORDER BY id DESC LIMIT ?').all(Number(limit));
+    return rows.map((r) => this._mapQueuedOrderRow(r));
+  }
+
+  getDueScheduledAfterHoursOrders(nowMs, limit = 5) {
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM after_hours_order_queue WHERE status = 'SCHEDULED' AND scheduled_for_at <= ? ORDER BY id ASC LIMIT ?"
+      )
+      .all(Number(nowMs), Number(limit));
+    return rows.map((r) => this._mapQueuedOrderRow(r));
+  }
+
+  scheduleAfterHoursBatch(assignments) {
+    if (!Array.isArray(assignments) || assignments.length === 0) return 0;
+    const stmt = this.db.prepare(`
+      UPDATE after_hours_order_queue
+      SET status = 'SCHEDULED', scheduled_for_at = ?
+      WHERE id = ? AND status = 'QUEUED'
+    `);
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      for (const a of assignments) {
+        stmt.run(Number(a.scheduledForAt), Number(a.queueId));
+      }
+      this.db.exec('COMMIT;');
+      return assignments.length;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  completeAfterHoursOrder(queueId, { status, executedAt = Date.now(), result = null, errorMessage = null }) {
+    this.db.prepare(`
+      UPDATE after_hours_order_queue
+      SET status = ?, executed_at = ?, result_json = ?, error_message = ?
+      WHERE id = ?
+    `).run(
+      String(status),
+      Number(executedAt),
+      result ? JSON.stringify(result) : null,
+      errorMessage ? String(errorMessage) : null,
+      Number(queueId)
+    );
+    return this.getAfterHoursOrder(queueId);
+  }
+
+  cancelAfterHoursOrder(queueId, accountId = null) {
+    const existing = this.getAfterHoursOrder(queueId);
+    if (!existing) throw new Error(`Queued order #${queueId} not found`);
+    if (accountId && accountId !== 'TEACHER' && existing.accountId !== accountId) {
+      throw new Error(`Queued order #${queueId} does not belong to account ${accountId}`);
+    }
+    if (existing.status !== 'QUEUED' && existing.status !== 'SCHEDULED') {
+      throw new Error(`Queued order #${queueId} cannot be cancelled (status: ${existing.status})`);
+    }
+    return this.completeAfterHoursOrder(queueId, {
+      status: 'CANCELLED',
+      executedAt: Date.now(),
+      errorMessage: 'Cancelled prior to execution'
+    });
+  }
+
+  getAfterHoursQueueCounts() {
+    const rows = this.db
+      .prepare('SELECT status, COUNT(*) AS cnt FROM after_hours_order_queue GROUP BY status')
+      .all();
+    const counts = { QUEUED: 0, SCHEDULED: 0, EXECUTED: 0, FAILED: 0, CANCELLED: 0 };
+    for (const r of rows) {
+      counts[r.status] = Number(r.cnt);
+    }
+    const nextSched = this.db
+      .prepare("SELECT MIN(scheduled_for_at) AS nextAt FROM after_hours_order_queue WHERE status = 'SCHEDULED'")
+      .get();
+    return {
+      ...counts,
+      pendingTotal: counts.QUEUED + counts.SCHEDULED,
+      nextScheduledAt: nextSched?.nextAt ? Number(nextSched.nextAt) : null
+    };
   }
 }

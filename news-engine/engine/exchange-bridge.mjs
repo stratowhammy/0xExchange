@@ -31,7 +31,8 @@ export class ExchangeBridge {
           speedMultiplier: Number(data.speedMultiplier) || 1,
           paused: Boolean(data.paused),
           effectiveCycleMs: Number(data.effectiveCycleMs) || null,
-          slotSpacingMs: Number(data.slotSpacingMs) || null
+          slotSpacingMs: Number(data.slotSpacingMs) || null,
+          marketHours: data.marketHours || null
         };
       }
     } catch {
@@ -42,7 +43,8 @@ export class ExchangeBridge {
       speedMultiplier: null,
       paused: null,
       effectiveCycleMs: null,
-      slotSpacingMs: null
+      slotSpacingMs: null,
+      marketHours: null
     };
   }
 
@@ -57,7 +59,8 @@ export class ExchangeBridge {
           return {
             connected: true,
             markets: data.markets,
-            scheduleMeta: data.scheduleMeta || null
+            scheduleMeta: data.scheduleMeta || null,
+            marketHours: data.marketHours || null
           };
         }
       }
@@ -71,7 +74,8 @@ export class ExchangeBridge {
         currentPrice: a.initialPrice,
         changePct: 0
       })),
-      scheduleMeta: null
+      scheduleMeta: null,
+      marketHours: null
     };
   }
 

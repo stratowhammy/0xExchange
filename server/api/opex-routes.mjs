@@ -160,6 +160,40 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
       const enforceBand = params.enforceBand === 'false' || params.enforceBand === false ? false : true;
       const propagate = params.propagate === 'false' || params.propagate === false ? false : true;
 
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, {
+            code: -1021,
+            error: gate.error,
+            msg: gate.error,
+            phase: gate.status.phase,
+            marketHours: gate.status
+          });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'SPOT',
+            symbol: params.symbol,
+            payload: {
+              side: params.side,
+              type: params.type || 'LIMIT',
+              price: params.price !== undefined && params.price !== '' ? Number(params.price) : null,
+              quantity: Number(params.quantity),
+              propagate,
+              clientOrderId: params.newClientOrderId || params.clientOrderId || null
+            }
+          });
+          return sendJson(res, 202, {
+            ...queuedRes,
+            symbol: queuedRes.order.symbol,
+            orderId: queuedRes.queueId,
+            status: 'QUEUED_AFTER_HOURS'
+          });
+        }
+      }
+
       const result = exchange.submitOrder({
         accountId,
         symbol: params.symbol,

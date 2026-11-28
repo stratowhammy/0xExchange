@@ -1342,3 +1342,90 @@ th {
     grid-template-columns: 1fr;
   }
 }
+
+/* Market Operating Hours Session Pill & Pre-Open Queue */
+.session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: #0d111a;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.session-pill .session-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.session-pill.open {
+  border-color: rgba(22, 199, 132, 0.45);
+  color: #86efac;
+}
+
+.session-pill.after-hours {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+.session-pill.after-hours .session-dot {
+  background: var(--amber);
+}
+
+.session-pill.cutoff {
+  border-color: rgba(234, 57, 67, 0.55);
+  background: rgba(234, 57, 67, 0.14);
+  color: #fca5a5;
+}
+
+.session-pill.cutoff .session-dot {
+  background: var(--red);
+}
+
+.ticket-session-banner {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+}
+
+.ticket-session-banner.after-hours {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.ticket-session-banner.cutoff {
+  background: rgba(234, 57, 67, 0.14);
+  border-color: rgba(234, 57, 67, 0.55);
+  color: #fecaca;
+}
+
+.mh-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mh-queue-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .mh-mode-grid,
+  .mh-queue-kpis {
+    grid-template-columns: 1fr;
+  }
+}

@@ -66,6 +66,7 @@ export class StaggeredScheduler {
     if (this.timer) return;
     this.timer = setInterval(() => {
       if (this.paused) return;
+      if (this.exchange.marketHours && !this.exchange.marketHours.getStatus().marketOpen) return;
       this.checkDueTicks(Date.now());
     }, 1000);
     if (typeof this.timer.unref === 'function') {
@@ -131,6 +132,7 @@ export class StaggeredScheduler {
       slotSpacingMs: this.slotIntervalMs(),
       speedMultiplier: this.speedMultiplier,
       paused: this.paused,
+      marketHours: this.exchange.marketHours ? this.exchange.marketHours.getStatus() : null,
       slots: sorted.map((s) => ({
         symbol: s.symbol,
         slotIndex: s.slotIndex,

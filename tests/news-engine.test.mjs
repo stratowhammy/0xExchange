@@ -327,4 +327,75 @@ describe('0xNews Engine & 0xExchange API Integration', () => {
       await exchange.close();
     }
   });
+
+  it('7. 0xNews synchronizes operating hours with 0xExchange and halts wire outside Mon-Fri 7:45 AM-2:45 PM EST', async () => {
+    const exchange = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    const news = await createNewsServer({
+      dbPath: ':memory:',
+      port: 0,
+      exchangeUrl: exchange.url,
+      startScheduler: false,
+      seedInitial: true
+    });
+
+    try {
+      const initial = await (await fetch(`${news.url}/api/status`)).json();
+      assert.equal(initial.schedule.marketHoursMode, 'ALWAYS_OPEN_24_7');
+      assert.equal(initial.schedule.marketNewsOpen, true);
+      assert.equal(initial.schedule.effectivePaused, false);
+
+      // Toggle 0xExchange to Mon–Fri 7:45 AM–2:45 PM EST and verify 0xNews picks up the mode
+      await fetch(`${exchange.url}/api/sim/market-hours`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'MARKET_HOURS_MF' })
+      });
+      const synced = await (await fetch(`${news.url}/api/status`)).json();
+      assert.equal(synced.schedule.marketHoursMode, 'MARKET_HOURS_MF');
+
+      // Simulate after-hours closure sync -> wire must halt automatically
+      const halted = await (
+        await fetch(`${news.url}/api/news/sync-speed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            speedMultiplier: 1,
+            paused: false,
+            marketHoursMode: 'MARKET_HOURS_MF',
+            marketPhase: 'CLOSED_ACCEPTING_BACKORDERS',
+            marketOpen: false,
+            newsOpen: false
+          })
+        })
+      ).json();
+      assert.equal(halted.marketNewsOpen, false);
+      assert.equal(halted.effectivePaused, true);
+
+      // Simulate 7:45 AM ET open -> wire resumes automatically
+      const resumed = await (
+        await fetch(`${news.url}/api/news/sync-speed`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            speedMultiplier: 1,
+            paused: false,
+            marketHoursMode: 'MARKET_HOURS_MF',
+            marketPhase: 'OPEN',
+            marketOpen: true,
+            newsOpen: true
+          })
+        })
+      ).json();
+      assert.equal(resumed.marketNewsOpen, true);
+      assert.equal(resumed.effectivePaused, false);
+    } finally {
+      await news.close();
+      await exchange.close();
+    }
+  });
 });

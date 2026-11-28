@@ -89,6 +89,8 @@ export async function createServer({
   // Speed-synced Central Bank Autopilot & Margin Liquidation check loop
   const autopilotInterval = setInterval(() => {
     try {
+      const marketOpen = exchange.marketHours ? exchange.marketHours.getStatus().marketOpen : true;
+      if (!marketOpen) return;
       exchange.margin.checkLiquidations();
       const ap = exchange.bonds.getAutopilotConfig();
       if (!ap.enabled || scheduler.paused) return;
@@ -102,6 +104,18 @@ export async function createServer({
     }
   }, 1000);
   if (typeof autopilotInterval.unref === 'function') autopilotInterval.unref();
+
+  // Paced FIFO Pre-Open Back-Order Batch Processor (7:00–7:45 AM ET window, spaced to avoid DB contention)
+  const backOrderInterval = setInterval(() => {
+    try {
+      if (exchange.marketHours) {
+        exchange.marketHours.tick(Date.now());
+      }
+    } catch (err) {
+      console.error('[0xExchange] Pre-Open Back-Order processor error:', err.message);
+    }
+  }, 250);
+  if (typeof backOrderInterval.unref === 'function') backOrderInterval.unref();
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -178,6 +192,7 @@ export async function createServer({
     async close() {
       if (cbInterval) clearInterval(cbInterval);
       clearInterval(autopilotInterval);
+      clearInterval(backOrderInterval);
       scheduler.stop();
       exchange.close();
       await new Promise((resolve) => server.close(resolve));

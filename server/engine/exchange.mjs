@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { ExchangeStore } from '../db/store.mjs';
 import { TreasuryBondManager } from './bonds.mjs';
 import { MarginManager } from './margin.mjs';
+import { MarketHoursManager } from './market-hours.mjs';
 import { createPrng, generateNaturalCandles, randn } from './market-model.mjs';
 import { SimpleOrderBook } from './order-book.mjs';
 import { clamp, formatStep, roundToStep } from './precision.mjs';
@@ -64,6 +65,7 @@ export class ExchangeEngine {
     this._initOrLoadState();
     this.bonds = new TreasuryBondManager(this, { deltaCbUrl });
     this.margin = new MarginManager(this);
+    this.marketHours = new MarketHoursManager(this);
   }
 
   close() {
@@ -1411,6 +1413,7 @@ export class ExchangeEngine {
       exchangeName: this.catalog.exchangeName,
       fiatCurrency: this.fiat,
       aiIndex,
+      marketHours: this.marketHours ? this.marketHours.getStatus() : null,
       markets,
       totalVolumeDelta: Number(
         markets.reduce((sum, m) => sum + m.quoteVolume24h, 0).toFixed(2)
@@ -1566,6 +1569,7 @@ export class ExchangeEngine {
       openOrders: this.store.getOrdersByOwner(accountId, null, 100).filter(
         (o) => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED'
       ),
+      queuedBackOrders: this.store.getRecentAfterHoursOrders(50, accountId),
       recentTrades: this.store.getTradesByOwner(accountId, null, 50)
     };
   }

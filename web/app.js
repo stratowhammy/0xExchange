@@ -1,4 +1,4 @@
-const UI_VERSION = '2026-11-28-bb1';
+const UI_VERSION = '2026-11-28-hours1';
 
 const state = {
   activeView: 'trade',
@@ -21,6 +21,8 @@ const state = {
   graph: null,
   scenarios: [],
   schedule: null,
+  marketHours: null,
+  backOrderRecent: [],
   events: [],
   leaderboard: [],
   centralBank: null,
@@ -117,6 +119,10 @@ async function loadAccounts() {
 
 async function loadOverview() {
   state.overview = await api('/api/sim/overview');
+  if (state.overview.marketHours) {
+    state.marketHours = state.overview.marketHours;
+    renderMarketSessionUi();
+  }
   renderTopBenchmarks();
   renderWatchlist();
   if (state.activeView === 'dossiers') renderDossierCatalog();
@@ -189,13 +195,62 @@ async function loadLeaderboard() {
 }
 
 async function loadTeacherData() {
-  const [scenarios, schedule] = await Promise.all([
+  const [scenarios, schedule, marketHours] = await Promise.all([
     api('/api/sim/teacher/scenarios'),
-    api('/api/sim/schedule')
+    api('/api/sim/schedule'),
+    api('/api/sim/market-hours')
   ]);
   state.scenarios = scenarios;
   state.schedule = schedule;
+  state.marketHours = marketHours;
+  state.backOrderRecent = marketHours.recentOrders || [];
+  renderMarketSessionUi();
   if (state.activeView === 'teacher') renderTeacherView();
+}
+
+function renderMarketSessionUi() {
+  const mh = state.marketHours || state.overview?.marketHours || state.schedule?.marketHours;
+  if (!mh) return;
+
+  const pill = $('market-session-pill');
+  const label = $('market-session-label');
+  if (pill && label) {
+    pill.classList.remove('open', 'after-hours', 'cutoff');
+    if (mh.phase === 'PRE_OPEN_BATCH') {
+      pill.classList.add('cutoff');
+      label.textContent = 'Pre-Open Cutoff · 7:00–7:45 AM ET';
+      pill.title = `${mh.etTime} — Processing queued back-orders; no new trades until 7:45 AM EST`;
+    } else if (mh.phase === 'CLOSED_ACCEPTING_BACKORDERS') {
+      pill.classList.add('after-hours');
+      const qCount = mh.queue?.pendingTotal || 0;
+      label.textContent = qCount > 0 ? `After-Hours · ${qCount} Queued` : 'After-Hours · Queue Open';
+      pill.title = `${mh.etTime} — Mon–Fri 7:45 AM–2:45 PM EST session closed; orders queue in FIFO order`;
+    } else if (mh.mode === 'MARKET_HOURS_MF') {
+      pill.classList.add('open');
+      label.textContent = 'Market Open · 7:45–2:45 ET';
+      pill.title = `${mh.etTime} — Regular Mon–Fri trading session active`;
+    } else {
+      pill.classList.add('open');
+      label.textContent = '24/7 Live';
+      pill.title = `${mh.etTime} — Continuous 24/7 markets & news`;
+    }
+  }
+
+  const banner = $('ticket-session-banner');
+  if (banner) {
+    banner.classList.remove('hidden', 'after-hours', 'cutoff');
+    if (mh.phase === 'PRE_OPEN_BATCH') {
+      banner.classList.add('cutoff');
+      banner.textContent = `Pre-Open Cutoff (7:00–7:45 AM EST): No new trades accepted while ${mh.queue?.pendingTotal || 0} queued back-orders process in FIFO order. Markets open at 7:45 AM EST.`;
+    } else if (mh.phase === 'CLOSED_ACCEPTING_BACKORDERS') {
+      banner.classList.add('after-hours');
+      banner.textContent = `After-Hours Mode (Mon–Fri 7:45 AM–2:45 PM EST): Live trading is halted. Submitted orders queue in FIFO receipt order for 7:00–7:45 AM EST pre-open processing (${mh.queue?.pendingTotal || 0} queued).`;
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  updateTicketButtonText();
 }
 
 // ---- Renderers ----
@@ -723,7 +778,10 @@ function renderChart() {
 function renderActivityTab() {
   const container = $('activity-body');
   if (state.portfolio) {
-    $('open-orders-count').textContent = state.portfolio.openOrders.length;
+    const pendingBackOrders = (state.portfolio.queuedBackOrders || []).filter(
+      (q) => q.status === 'QUEUED' || q.status === 'SCHEDULED'
+    );
+    $('open-orders-count').textContent = state.portfolio.openOrders.length + pendingBackOrders.length;
     const mCountEl = $('open-margin-count');
     if (mCountEl) mCountEl.textContent = (state.portfolio.openMarginPositions || []).length;
   }
@@ -780,10 +838,14 @@ function renderActivityTab() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ positionId: btn.dataset.closeMargin })
           });
-          showToast(
-            `Closed ${res.position.side} ${res.position.leverage}x ${res.position.symbol} (${fmtSignedDelta(res.realizedPnlDelta, 2)})`,
-            res.realizedPnlDelta >= 0 ? 'success' : 'info'
-          );
+          if (res.queued) {
+            showToast(res.message, 'info');
+          } else {
+            showToast(
+              `Closed ${res.position.side} ${res.position.leverage}x ${res.position.symbol} (${fmtSignedDelta(res.realizedPnlDelta, 2)})`,
+              res.realizedPnlDelta >= 0 ? 'success' : 'info'
+            );
+          }
           await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio()]);
         } catch (err) {
           showToast(err.message, 'error');
@@ -824,11 +886,16 @@ function renderActivityTab() {
     `;
   } else if (state.activeSubTab === 'open-orders') {
     const orders = state.portfolio?.openOrders || [];
-    if (orders.length === 0) {
-      container.innerHTML = '<div class="muted">No open orders on this account.</div>';
+    const backOrders = (state.portfolio?.queuedBackOrders || []).filter(
+      (q) => q.status === 'QUEUED' || q.status === 'SCHEDULED'
+    );
+    if (orders.length === 0 && backOrders.length === 0) {
+      container.innerHTML = '<div class="muted">No open or queued orders on this account.</div>';
       return;
     }
-    container.innerHTML = `
+    const openHtml =
+      orders.length > 0
+        ? `
       <table>
         <thead><tr><th>Symbol</th><th>Side</th><th>Price (Δ)</th><th>Remaining</th><th>Status</th><th></th></tr></thead>
         <tbody>
@@ -846,8 +913,47 @@ function renderActivityTab() {
             )
             .join('')}
         </tbody>
-      </table>
-    `;
+      </table>`
+        : '';
+
+    const backHtml =
+      backOrders.length > 0
+        ? `
+      <div class="small muted" style="margin:${orders.length > 0 ? '10px' : '0'} 0 6px;font-weight:700;">
+        After-Hours FIFO Queue (Processes 7:00–7:45 AM EST)
+      </div>
+      <table>
+        <thead><tr><th>Queue #</th><th>Type</th><th>Symbol</th><th>Details</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          ${backOrders
+            .map((q) => {
+              const p = q.payload || {};
+              const detail =
+                q.orderKind === 'SPOT'
+                  ? `${p.side} ${p.quantity} ${p.type === 'LIMIT' ? `@ Δ${p.price}` : '(MKT)'}`
+                  : q.orderKind === 'MARGIN_OPEN'
+                    ? `${p.side} ${p.leverage}x · Qty ${p.quantity}`
+                    : q.orderKind === 'INDEX_BUY'
+                      ? `Invest Δ${p.amountDelta}`
+                      : q.orderKind === 'INDEX_SELL'
+                        ? `Redeem ${p.shares} units`
+                        : `Close ${p.positionId}`;
+              return `
+              <tr>
+                <td class="mono">#${q.queueId}</td>
+                <td><span class="badge">${q.orderKind}</span></td>
+                <td><strong>${q.symbol}</strong></td>
+                <td class="mono small">${detail}</td>
+                <td><span class="badge">${q.status}</span></td>
+                <td><button class="btn btn-danger btn-sm" data-cancel-backorder="${q.queueId}">Cancel</button></td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>`
+        : '';
+
+    container.innerHTML = openHtml + backHtml;
     container.querySelectorAll('[data-cancel-order]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         try {
@@ -856,6 +962,21 @@ function renderActivityTab() {
           });
           showToast(`Cancelled order #${btn.dataset.cancelOrder}`, 'info');
           await Promise.all([loadActiveAsset(), loadPortfolio()]);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+    container.querySelectorAll('[data-cancel-backorder]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api('/api/sim/backorders/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ queueId: Number(btn.dataset.cancelBackorder) })
+          });
+          showToast(`Cancelled queued back-order #${btn.dataset.cancelBackorder}`, 'info');
+          await Promise.all([loadOverview(), loadPortfolio()]);
         } catch (err) {
           showToast(err.message, 'error');
         }
@@ -992,14 +1113,28 @@ function syncTicketAvailable() {
 
 function updateTicketButtonText() {
   const btn = $('btn-submit-order');
+  if (!btn) return;
+  const mh = state.marketHours || state.overview?.marketHours;
+  if (mh && mh.phase === 'PRE_OPEN_BATCH') {
+    btn.disabled = true;
+    btn.textContent = 'Pre-Open Cutoff (Opens 7:45 AM EST)';
+    btn.className = 'btn btn-block btn-ghost';
+    return;
+  }
+  btn.disabled = false;
+  const isQueued = mh && mh.phase === 'CLOSED_ACCEPTING_BACKORDERS';
+  const verbPrefix = isQueued ? 'Queue After-Hours ' : '';
+
   if (state.tradeMode === 'MARGIN_LONG') {
-    btn.textContent = `Open ${state.marginLeverage}x Margin Long ${state.activeSymbol}`;
+    btn.textContent = `${verbPrefix}${isQueued ? '' : 'Open '}${state.marginLeverage}x Margin Long ${state.activeSymbol}`;
     btn.className = 'btn btn-block btn-buy';
   } else if (state.tradeMode === 'SHORT') {
-    btn.textContent = `Open ${state.marginLeverage}x Short Sell ${state.activeSymbol}`;
+    btn.textContent = `${verbPrefix}${isQueued ? '' : 'Open '}${state.marginLeverage}x Short Sell ${state.activeSymbol}`;
     btn.className = 'btn btn-block btn-sell';
   } else {
-    btn.textContent = `${state.orderSide === 'BUY' ? 'Place Buy' : 'Place Sell'} ${state.activeSymbol} Order`;
+    btn.textContent = isQueued
+      ? `Queue ${state.orderSide === 'BUY' ? 'Buy' : 'Sell'} ${state.activeSymbol} (Pre-Open FIFO)`
+      : `${state.orderSide === 'BUY' ? 'Place Buy' : 'Place Sell'} ${state.activeSymbol} Order`;
     btn.className = `btn btn-block ${state.orderSide === 'BUY' ? 'btn-buy' : 'btn-sell'}`;
   }
 }
@@ -1488,6 +1623,67 @@ function renderTeacherView() {
     });
   });
 
+  if (state.marketHours) {
+    const mh = state.marketHours;
+    const q = mh.queue || { QUEUED: 0, SCHEDULED: 0, EXECUTED: 0, FAILED: 0, pendingTotal: 0 };
+    const phaseBadge = $('mh-phase-badge');
+    if (phaseBadge) {
+      phaseBadge.textContent = mh.label || mh.phase;
+      phaseBadge.className = `badge ${mh.marketOpen ? 'up' : mh.preOpenCutoff ? 'down' : ''}`;
+    }
+    const etClock = $('mh-et-clock');
+    if (etClock) {
+      etClock.textContent = `Eastern Time: ${mh.etTime || '—'} · Mode: ${mh.mode === 'MARKET_HOURS_MF' ? 'Mon–Fri 7:45 AM–2:45 PM EST' : '24/7 Continuous'}`;
+    }
+    document.querySelectorAll('[data-operating-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.operatingMode === mh.mode);
+    });
+    const statsEl = $('mh-queue-stats');
+    if (statsEl) {
+      const estSpacingSec =
+        q.pendingTotal > 1
+          ? ((44.75 * 60) / q.pendingTotal).toFixed(2)
+          : mh.lastBatchSpacingMs
+            ? (mh.lastBatchSpacingMs / 1000).toFixed(2)
+            : '—';
+      statsEl.innerHTML = `
+        <div class="kpi-card"><div class="stat-label">Waiting FIFO (QUEUED)</div><div class="stat-value">${q.QUEUED}</div></div>
+        <div class="kpi-card"><div class="stat-label">Scheduled (7:00–7:45 AM)</div><div class="stat-value" style="color:var(--amber);">${q.SCHEDULED}</div></div>
+        <div class="kpi-card"><div class="stat-label">Executed / Failed</div><div class="stat-value"><span class="up">${q.EXECUTED}</span> / <span class="${q.FAILED > 0 ? 'down' : 'muted'}">${q.FAILED}</span></div></div>
+        <div class="kpi-card"><div class="stat-label">45m Pacing Interval</div><div class="stat-value mono">${estSpacingSec === '—' ? '—' : `${estSpacingSec}s`}</div></div>
+      `;
+    }
+    const wrap = $('mh-queue-table-wrap');
+    if (wrap) {
+      const recent = state.backOrderRecent || [];
+      if (recent.length === 0) {
+        wrap.innerHTML = '<div class="small muted">No after-hours back-orders in queue.</div>';
+      } else {
+        wrap.innerHTML = `
+          <table>
+            <thead><tr><th>Queue #</th><th>Account</th><th>Kind</th><th>Symbol</th><th>Status</th><th>Received</th><th>Scheduled / Executed</th></tr></thead>
+            <tbody>
+              ${recent
+                .slice(0, 25)
+                .map(
+                  (o) => `<tr>
+                    <td class="mono">#${o.queueId}</td>
+                    <td>${o.accountId}</td>
+                    <td><span class="badge">${o.orderKind}</span></td>
+                    <td><strong>${o.symbol}</strong></td>
+                    <td><span class="badge ${o.status === 'EXECUTED' ? 'up' : o.status === 'FAILED' ? 'down' : ''}">${o.status}</span></td>
+                    <td class="mono small muted">${new Date(o.receivedAt).toLocaleTimeString()}</td>
+                    <td class="mono small muted">${o.executedAt ? new Date(o.executedAt).toLocaleTimeString() : o.scheduledForAt ? new Date(o.scheduledForAt).toLocaleTimeString() : 'Waiting 7:00 AM ET'}</td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+  }
+
   if (state.centralBank) {
     const ap = state.centralBank.autopilot || { enabled: false, mode: 'MODERATE' };
     const rates = state.centralBank.borrowRates || { longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 };
@@ -1927,6 +2123,19 @@ function connectSSE() {
     }
     await Promise.all([loadPortfolio(), loadOverview(), loadActiveAsset()]);
   });
+  es.addEventListener('market_hours', async (ev) => {
+    try {
+      state.marketHours = JSON.parse(ev.data);
+      renderMarketSessionUi();
+      if (state.activeView === 'teacher') await loadTeacherData();
+    } catch {
+      // ignore
+    }
+  });
+  es.addEventListener('backorder_queue', async () => {
+    await Promise.all([loadOverview(), loadPortfolio()]);
+    if (state.activeView === 'teacher') await loadTeacherData();
+  });
   es.addEventListener('reset', async () => {
     showToast('Exchange simulation reset to initial state.', 'info');
     await refreshAll();
@@ -2046,7 +2255,11 @@ function bindEvents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amountDelta })
       });
-      showToast(`Invested ${fmtDelta(res.amountDelta, 2)} in 0XAI (${res.shares} units @ ${fmtDelta(res.index.indexValue, 2)})`, 'success');
+      if (res.queued) {
+        showToast(res.message, 'info');
+      } else {
+        showToast(`Invested ${fmtDelta(res.amountDelta, 2)} in 0XAI (${res.shares} units @ ${fmtDelta(res.index.indexValue, 2)})`, 'success');
+      }
       await Promise.all([loadPortfolio(), loadCentralBankAndBonds(false), loadOverview()]);
     } catch (err) {
       showToast(err.message, 'error');
@@ -2065,7 +2278,11 @@ function bindEvents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ shares })
       });
-      showToast(`Redeemed ${res.shares} 0XAI units for ${fmtDelta(res.proceedsDelta, 2)}`, 'success');
+      if (res.queued) {
+        showToast(res.message, 'info');
+      } else {
+        showToast(`Redeemed ${res.shares} 0XAI units for ${fmtDelta(res.proceedsDelta, 2)}`, 'success');
+      }
       await Promise.all([loadPortfolio(), loadCentralBankAndBonds(false), loadOverview()]);
     } catch (err) {
       showToast(err.message, 'error');
@@ -2138,11 +2355,15 @@ function bindEvents() {
             quantity: Number($('order-qty').value)
           })
         });
-        const p = res.position;
-        showToast(
-          `Opened ${p.side} ${p.leverage}x ${p.symbol} @ ${fmtDelta(p.entryPrice, 2)} (Liq: ${fmtDelta(p.liquidationPrice, 2)})`,
-          'success'
-        );
+        if (res.queued) {
+          showToast(res.message, 'info');
+        } else {
+          const p = res.position;
+          showToast(
+            `Opened ${p.side} ${p.leverage}x ${p.symbol} @ ${fmtDelta(p.entryPrice, 2)} (Liq: ${fmtDelta(p.liquidationPrice, 2)})`,
+            'success'
+          );
+        }
         await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
         return;
       }
@@ -2159,11 +2380,15 @@ function bindEvents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const fillMsg =
-        res.fills && res.fills.length > 0
-          ? `Executed ${res.executedQty} ${state.activeSymbol}`
-          : `Placed ${res.side} limit order @ ${fmtDelta(res.price, 2)}`;
-      showToast(fillMsg, 'success');
+      if (res.queued) {
+        showToast(res.message, 'info');
+      } else {
+        const fillMsg =
+          res.fills && res.fills.length > 0
+            ? `Executed ${res.executedQty} ${state.activeSymbol}`
+            : `Placed ${res.side} limit order @ ${fmtDelta(res.price, 2)}`;
+        showToast(fillMsg, 'success');
+      }
       await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
     } catch (err) {
       showToast(err.message, 'error');
@@ -2190,6 +2415,46 @@ function bindEvents() {
       $('student-modal').classList.add('hidden');
       $('modal-student-form').reset();
       showToast(`Registered ${created.account.displayName} with Δ100,000.00!`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Market & News Operating Hours Controls (Admin)
+  document.querySelectorAll('[data-operating-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const mode = btn.dataset.operatingMode;
+        const res = await api('/api/sim/market-hours', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode })
+        });
+        state.marketHours = res;
+        state.backOrderRecent = res.recentOrders || [];
+        renderMarketSessionUi();
+        renderTeacherView();
+        showToast(
+          mode === 'MARKET_HOURS_MF'
+            ? 'Operating hours set to Mon–Fri 7:45 AM–2:45 PM EST (7:00–7:45 AM pre-open FIFO batch)'
+            : 'Operating hours set to 24/7 Continuous (markets & news never stop)',
+          'info'
+        );
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  });
+
+  $('btn-mh-drain-now')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/sim/market-hours/drain-now', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      showToast(`Processed ${res.executedCount} queued back-orders in FIFO order (${res.failedCount} failed).`, 'success');
+      await refreshAll();
     } catch (err) {
       showToast(err.message, 'error');
     }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ExchangeEngine } from '../server/engine/exchange.mjs';
+import { getEasternClock } from '../server/engine/market-hours.mjs';
 import { CYCLE_DURATION_MS, StaggeredScheduler } from '../server/engine/scheduler.mjs';
 import { roundToStep } from '../server/engine/precision.mjs';
 import { createServer } from '../server/index.mjs';
@@ -643,6 +644,152 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       for (const p of [20, 50, 100, 200]) {
         assert.ok(html.includes(`data-bb="${p}"`), `Missing Bollinger Band toggle for SMA${p}`);
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('14. Market hours toggle (Mon-Fri 7:45 AM-2:45 PM EST vs 24/7), 7:00-7:45 AM cutoff, and 300-order FIFO 45m paced drain', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const mh = app.exchange.marketHours;
+      assert.equal(mh.getMode(), 'ALWAYS_OPEN_24_7');
+      assert.equal(mh.getStatus().marketOpen, true);
+
+      // Toggle via REST API to Mon–Fri market hours
+      const toggleRes = await (
+        await fetch(`${app.url}/api/sim/market-hours`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'MARKET_HOURS_MF' })
+        })
+      ).json();
+      assert.equal(toggleRes.ok, true);
+      assert.equal(toggleRes.mode, 'MARKET_HOURS_MF');
+
+      // Validate Eastern Time window boundaries (EST = UTC-5 in January)
+      const monOpen = Date.parse('2026-01-12T10:00:00-05:00');
+      const monJustBeforeClose = Date.parse('2026-01-12T14:44:59-05:00');
+      const monClose = Date.parse('2026-01-12T14:45:00-05:00');
+      const satMidday = Date.parse('2026-01-10T11:00:00-05:00');
+      const tuePreOpenStart = Date.parse('2026-01-13T07:00:00-05:00');
+      const tuePreOpenMid = Date.parse('2026-01-13T07:20:00-05:00');
+      const tueOpenBell = Date.parse('2026-01-13T07:45:00-05:00');
+
+      assert.equal(getEasternClock(monOpen).weekday, 'Mon');
+      assert.equal(mh.getStatus(monOpen).phase, 'OPEN');
+      assert.equal(mh.getStatus(monOpen).marketOpen, true);
+      assert.equal(mh.getStatus(monOpen).newsOpen, true);
+      assert.equal(mh.getStatus(monJustBeforeClose).phase, 'OPEN');
+
+      assert.equal(mh.getStatus(monClose).phase, 'CLOSED_ACCEPTING_BACKORDERS');
+      assert.equal(mh.getStatus(monClose).marketOpen, false);
+      assert.equal(mh.getStatus(monClose).newsOpen, false);
+      assert.equal(mh.getStatus(monClose).acceptsBackOrders, true);
+
+      assert.equal(mh.getStatus(satMidday).phase, 'CLOSED_ACCEPTING_BACKORDERS');
+      assert.equal(mh.getStatus(satMidday).marketOpen, false);
+
+      assert.equal(mh.getStatus(tuePreOpenStart).phase, 'PRE_OPEN_BATCH');
+      assert.equal(mh.getStatus(tuePreOpenStart).preOpenCutoff, true);
+      assert.equal(mh.getStatus(tuePreOpenStart).acceptsLiveOrders, false);
+      assert.equal(mh.getStatus(tuePreOpenStart).acceptsBackOrders, false);
+      assert.equal(mh.getStatus(tuePreOpenMid).phase, 'PRE_OPEN_BATCH');
+      assert.equal(mh.getStatus(tueOpenBell).phase, 'OPEN');
+
+      // Enqueue 300 after-hours back-orders across multiple accounts & symbols at 10:00 PM ET
+      const afterHoursStart = Date.parse('2026-01-12T22:00:00-05:00');
+      const accounts = ['alice', 'bob', 'charlie', 'diana', 'evan'];
+      const symbols = ['VRTX', 'NRG', 'ZTA', 'OMNI', 'HELI', 'SYNT'];
+      const enqueuedIds = [];
+
+      for (let i = 0; i < 300; i++) {
+        const sym = symbols[i % symbols.length];
+        const acct = accounts[i % accounts.length];
+        const asset = app.exchange.assets.get(sym);
+        const st = app.exchange.marketStates.get(sym);
+        const qty = asset.qtyPrecision < 1 ? roundToStep(Math.max(asset.qtyPrecision, 100 / st.currentPrice), asset.qtyPrecision) : 1;
+        const queued = mh.enqueueBackOrder({
+          accountId: acct,
+          orderKind: 'SPOT',
+          symbol: sym,
+          payload: {
+            side: 'BUY',
+            type: 'LIMIT',
+            price: Number((st.currentPrice * 0.99).toFixed(2)),
+            quantity: qty,
+            propagate: false
+          },
+          nowMs: afterHoursStart + i * 1000
+        });
+        assert.equal(queued.queued, true);
+        enqueuedIds.push(queued.queueId);
+      }
+      assert.equal(enqueuedIds.length, 300);
+      for (let i = 1; i < enqueuedIds.length; i++) {
+        assert.ok(enqueuedIds[i] > enqueuedIds[i - 1], 'Queue IDs must be strictly increasing in receipt order');
+      }
+
+      // At 7:05 AM ET (Pre-Open Cutoff), NO new trades may be accepted until 7:45 AM ET
+      const cutoffTs = Date.parse('2026-01-13T07:05:00-05:00');
+      const gate = mh.checkOrderGate(cutoffTs);
+      assert.equal(gate.action, 'REJECT_CUTOFF');
+      assert.throws(
+        () =>
+          mh.enqueueBackOrder({
+            accountId: 'alice',
+            orderKind: 'SPOT',
+            symbol: 'VRTX',
+            payload: { side: 'BUY', type: 'MARKET', quantity: 1 },
+            nowMs: cutoffTs
+          }),
+        (err) => err.statusCode === 423 && err.message.includes('7:00')
+      );
+
+      // Schedule all 300 back-orders across the 45-minute window starting at 7:00:00 AM ET
+      const batch = mh.schedulePreOpenBatch(tuePreOpenStart);
+      assert.equal(batch.scheduledCount, 300);
+      assert.ok(batch.spacingMs >= 8000 && batch.spacingMs <= 9500, `Expected ~8.95s spacing across 45m, got ${batch.spacingMs}ms`);
+      assert.ok(
+        batch.assignments[299].scheduledForAt < tueOpenBell,
+        'Final back-order must be scheduled before the 7:45 AM ET opening bell'
+      );
+
+      // Simulate stepped ticks across the 45-minute window and verify strict FIFO execution + paced batching
+      const executedIds = [];
+      let maxInSingleTick = 0;
+      for (let t = tuePreOpenStart; t <= tueOpenBell; t += 10_000) {
+        const res = mh.processDueBackOrders(t, { maxPerTick: 5 });
+        assert.equal(res.failed.length, 0, `Unexpected failed back-order: ${res.failed[0]?.errorMessage}`);
+        if (res.executed.length > maxInSingleTick) maxInSingleTick = res.executed.length;
+        for (const item of res.executed) {
+          executedIds.push(item.queueId);
+        }
+      }
+      assert.ok(maxInSingleTick <= 5, 'Paced tick cap must prevent SQLite burst bottlenecks');
+      assert.equal(executedIds.length, 300, 'All 300 back-orders must execute within the 45-minute window');
+      assert.deepEqual(executedIds, enqueuedIds, 'Back-orders must execute in exact FIFO receipt order');
+
+      // Switch back to 24/7 mode via API and verify HTML has operating-hours toggle
+      const back24 = await (
+        await fetch(`${app.url}/api/sim/market-hours`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'ALWAYS_OPEN_24_7' })
+        })
+      ).json();
+      assert.equal(back24.mode, 'ALWAYS_OPEN_24_7');
+      assert.equal(back24.marketOpen, true);
+
+      const html = await (await fetch(`${app.url}/`)).text();
+      assert.ok(html.includes('data-operating-mode="MARKET_HOURS_MF"'));
+      assert.ok(html.includes('data-operating-mode="ALWAYS_OPEN_24_7"'));
+      assert.ok(html.includes('id="market-session-pill"'));
     } finally {
       await app.close();
     }

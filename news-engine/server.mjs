@@ -138,16 +138,22 @@ export async function createNewsServer({
 
       if (method === 'GET' && pathname === '/api/status') {
         const exchangeStatus = await newsService.bridge.fetchAssets();
-        if (exchangeStatus.scheduleMeta) {
+        if (exchangeStatus.scheduleMeta || exchangeStatus.marketHours) {
+          const mh = exchangeStatus.marketHours;
           newsService.applyExchangeSpeed({
-            speedMultiplier: exchangeStatus.scheduleMeta.speedMultiplier,
-            paused: exchangeStatus.scheduleMeta.paused
+            speedMultiplier: exchangeStatus.scheduleMeta?.speedMultiplier,
+            paused: exchangeStatus.scheduleMeta?.paused,
+            marketHoursMode: mh ? mh.mode : null,
+            marketPhase: mh ? mh.phase : null,
+            newsOpen: mh ? mh.newsOpen : null,
+            marketOpen: mh ? mh.marketOpen : null
           });
         }
         return sendJson(res, 200, {
           exchangeUrl: newsService.bridge.exchangeUrl,
           exchangeConnected: exchangeStatus.connected,
           markets: exchangeStatus.markets,
+          marketHours: exchangeStatus.marketHours || null,
           schedule: newsService.getScheduleState(),
           storyCount: newsService.store.countStories(),
           activeArcs: newsService.store.getActiveArcs(),
@@ -283,7 +289,11 @@ export async function createNewsServer({
         const body = await parseJsonBody(req);
         const state = newsService.applyExchangeSpeed({
           speedMultiplier: body.speedMultiplier,
-          paused: body.paused
+          paused: body.paused,
+          marketHoursMode: body.marketHoursMode,
+          marketPhase: body.marketPhase,
+          newsOpen: body.newsOpen,
+          marketOpen: body.marketOpen
         });
         return sendJson(res, 200, state);
       }

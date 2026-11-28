@@ -159,8 +159,14 @@ function renderHeader() {
   const mult = Number(sched.simSpeedMultiplier || 1);
   const effectiveLabel = formatDurationShort(sched.effectiveIntervalMs || sched.autoIntervalMs);
   const baseLabel = formatDurationShort(sched.autoIntervalMs);
+  const haltedByHours = sched.syncWithSimSpeed && sched.marketNewsOpen === false;
   if (sched.paused) {
     $('auto-status-pill').textContent = 'Wire Updates: Paused';
+  } else if (haltedByHours) {
+    $('auto-status-pill').textContent =
+      sched.marketPhase === 'PRE_OPEN_BATCH'
+        ? 'Wire Halted: Pre-Open (7:00–7:45 AM ET)'
+        : 'Wire Halted: After-Hours (Opens 7:45 AM ET)';
   } else if (sched.syncWithSimSpeed && sched.simPaused) {
     $('auto-status-pill').textContent = 'Wire Updates: Paused (Market Paused)';
   } else if (sched.syncWithSimSpeed && mult !== 1) {
@@ -172,12 +178,22 @@ function renderHeader() {
 
   const syncBadge = $('schedule-sync-badge');
   if (syncBadge) {
-    syncBadge.textContent = sched.simPaused ? `Market Paused (${mult}x)` : `Synced ${mult}x`;
-    syncBadge.className = `badge ${sched.simPaused ? 'badge-arc' : 'badge-up'}`;
+    if (haltedByHours) {
+      syncBadge.textContent =
+        sched.marketPhase === 'PRE_OPEN_BATCH' ? 'Pre-Open Cutoff (ET)' : 'Market Hours Halted (ET)';
+      syncBadge.className = 'badge badge-arc';
+    } else {
+      syncBadge.textContent = sched.simPaused ? `Market Paused (${mult}x)` : `Synced ${mult}x`;
+      syncBadge.className = `badge ${sched.simPaused ? 'badge-arc' : 'badge-up'}`;
+    }
   }
   const syncNote = $('schedule-sync-note');
   if (syncNote) {
-    syncNote.textContent = `Synced with 0xExchange (${mult}x speed): ${baseLabel} simulated interval releases every ${effectiveLabel} real time.`;
+    const hoursNote =
+      sched.marketHoursMode === 'MARKET_HOURS_MF'
+        ? ' Operating hours: Mon–Fri 7:45 AM – 2:45 PM EST.'
+        : ' Operating hours: 24/7 Continuous.';
+    syncNote.textContent = `Synced with 0xExchange (${mult}x speed): ${baseLabel} simulated interval releases every ${effectiveLabel} real time.${hoursNote}`;
   }
 
   document.querySelectorAll('[data-news-ms]').forEach((btn) => {
