@@ -40,7 +40,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-margin1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-bb1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
@@ -235,6 +235,30 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       }
 
       return sendJson(res, 200, schedule);
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/index') {
+      const accountId = req.headers['x-account-id'] || urlObj.searchParams.get('accountId') || 'alice';
+      const idx = exchange.getAiExchangeIndex();
+      let holding = null;
+      try {
+        holding = exchange.getPortfolio(accountId).indexFund;
+      } catch {
+        // ignore unknown account
+      }
+      return sendJson(res, 200, { ...idx, holding });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/index/buy') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      return sendJson(res, 201, exchange.buyIndexFund({ accountId, amountDelta: Number(params.amountDelta) }));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/index/sell') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      return sendJson(res, 200, exchange.sellIndexFund({ accountId, shares: Number(params.shares) }));
     }
 
     if (method === 'GET' && pathname === '/api/sim/margin/rates') {

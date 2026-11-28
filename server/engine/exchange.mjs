@@ -1258,6 +1258,118 @@ export class ExchangeEngine {
     ]);
   }
 
+  getAiExchangeIndex() {
+    const equities = this.catalog.assets.filter((a) => a.category === 'AI Equity');
+    let baseBasket = 0;
+    let openBasket = 0;
+    let currentBasket = 0;
+    const constituents = [];
+
+    for (const asset of equities) {
+      const st = this.marketStates.get(asset.symbol);
+      if (!st) continue;
+      const w = Number(asset.baseOrderQty || 1);
+      baseBasket += asset.initialPrice * w;
+      openBasket += st.openPrice * w;
+      currentBasket += st.currentPrice * w;
+      const pct = st.openPrice > 0 ? ((st.currentPrice - st.openPrice) / st.openPrice) * 100 : 0;
+      constituents.push({
+        symbol: asset.symbol,
+        name: asset.name,
+        sector: asset.sector,
+        currentPrice: st.currentPrice,
+        changePct: Number(pct.toFixed(2)),
+        weightValueDelta: roundToStep(st.currentPrice * w, 2)
+      });
+    }
+
+    const indexValue = baseBasket > 0 ? Number((1000 * (currentBasket / baseBasket)).toFixed(2)) : 1000.0;
+    const openValue = baseBasket > 0 ? Number((1000 * (openBasket / baseBasket)).toFixed(2)) : 1000.0;
+    const changeDelta = Number((indexValue - openValue).toFixed(2));
+    const changePct = openValue > 0 ? Number(((changeDelta / openValue) * 100).toFixed(2)) : 0;
+    const changeFromBasePct = Number((((indexValue - 1000) / 1000) * 100).toFixed(2));
+
+    return {
+      symbol: '0XAI',
+      name: '0xExchange AI Composite Index Fund',
+      baseValue: 1000.0,
+      indexValue,
+      openValue,
+      changeDelta,
+      changePct,
+      changeFromBasePct,
+      constituentsCount: constituents.length,
+      constituents
+    };
+  }
+
+  buyIndexFund({ accountId = 'alice', amountDelta, timestamp = Date.now() }) {
+    const account = this.store.getAccount(accountId);
+    if (!account) throw new Error(`Unknown account: ${accountId}`);
+    const spend = roundToStep(Number(amountDelta), 0.01);
+    if (!Number.isFinite(spend) || spend < 10) {
+      throw new Error('Minimum 0XAI Index Fund investment is Δ10.00');
+    }
+
+    const fiatSym = this.fiat.symbol;
+    const cashBal = this._getBalance(accountId, fiatSym);
+    if (cashBal.available < spend - 1e-6) {
+      throw new Error(`Insufficient ${fiatSym} balance: need ${fiatSym}${spend.toFixed(2)}, available ${fiatSym}${cashBal.available.toFixed(2)}`);
+    }
+
+    const idx = this.getAiExchangeIndex();
+    const shares = roundToStep(spend / idx.indexValue, 0.0001);
+    if (shares <= 0) throw new Error('Investment amount too small for 0XAI unit precision');
+
+    this.store.setBalance(accountId, fiatSym, roundToStep(cashBal.available - spend, 0.01), cashBal.locked);
+    const curIdxBal = this._getBalance(accountId, '0XAI');
+    this.store.setBalance(accountId, '0XAI', roundToStep(curIdxBal.available + shares, 0.0001), curIdxBal.locked);
+
+    this.store.insertEvent({
+      eventType: 'INDEX_FUND',
+      symbol: '0XAI',
+      headline: `${account.displayName} invested Δ${spend.toFixed(2)} in 0XAI Index Fund (${shares} units @ Δ${idx.indexValue.toFixed(2)})`,
+      details: { accountId, spend, shares, indexValue: idx.indexValue },
+      timestamp
+    });
+
+    const portfolio = this.getPortfolio(accountId);
+    this._emit('index', { action: 'BUY', accountId, index: idx, shares, spend });
+    return { ok: true, shares, amountDelta: spend, index: idx, portfolio };
+  }
+
+  sellIndexFund({ accountId = 'alice', shares, timestamp = Date.now() }) {
+    const account = this.store.getAccount(accountId);
+    if (!account) throw new Error(`Unknown account: ${accountId}`);
+    const qty = roundToStep(Number(shares), 0.0001);
+    if (!Number.isFinite(qty) || qty <= 0) throw new Error('Shares to redeem must be greater than 0');
+
+    const curIdxBal = this._getBalance(accountId, '0XAI');
+    if (curIdxBal.available < qty - 1e-6) {
+      throw new Error(`Insufficient 0XAI units: need ${qty}, available ${curIdxBal.available}`);
+    }
+
+    const idx = this.getAiExchangeIndex();
+    const proceeds = roundToStep(qty * idx.indexValue, 0.01);
+    const fiatSym = this.fiat.symbol;
+    const cashBal = this._getBalance(accountId, fiatSym);
+
+    this.store.setBalance(accountId, '0XAI', Math.max(0, roundToStep(curIdxBal.available - qty, 0.0001)), curIdxBal.locked);
+    this.store.setBalance(accountId, fiatSym, roundToStep(cashBal.available + proceeds, 0.01), cashBal.locked);
+
+    this.store.insertEvent({
+      eventType: 'INDEX_FUND',
+      symbol: '0XAI',
+      headline: `${account.displayName} redeemed ${qty} 0XAI Index Fund units for Δ${proceeds.toFixed(2)}`,
+      details: { accountId, qty, proceeds, indexValue: idx.indexValue },
+      timestamp
+    });
+
+    const portfolio = this.getPortfolio(accountId);
+    this._emit('index', { action: 'SELL', accountId, index: idx, shares: qty, proceeds });
+    return { ok: true, shares: qty, proceedsDelta: proceeds, index: idx, portfolio };
+  }
+
   getOverview(scheduler = null) {
     const scheduleMap = new Map();
     if (scheduler) {
@@ -1294,9 +1406,11 @@ export class ExchangeEngine {
       };
     });
 
+    const aiIndex = this.getAiExchangeIndex();
     return {
       exchangeName: this.catalog.exchangeName,
       fiatCurrency: this.fiat,
+      aiIndex,
       markets,
       totalVolumeDelta: Number(
         markets.reduce((sum, m) => sum + m.quoteVolume24h, 0).toFixed(2)
@@ -1393,6 +1507,11 @@ export class ExchangeEngine {
     }
 
     const totalCashDelta = roundToStep(dltBal.available + dltBal.locked, 0.01);
+    const aiIndex = this.getAiExchangeIndex();
+    const idxBal = rawBalances.find((b) => b.currency === '0XAI') ?? { available: 0, locked: 0 };
+    const indexFundShares = roundToStep(idxBal.available + idxBal.locked, 0.0001);
+    const indexFundValueDelta = roundToStep(indexFundShares * aiIndex.indexValue, 0.01);
+
     const bondPort = this.bonds ? this.bonds.getPortfolioBonds(accountId) : {
       bonds: [],
       bondsPrincipalDelta: 0,
@@ -1408,7 +1527,7 @@ export class ExchangeEngine {
       borrowRates: { inflationCpi: 3.4, policyRate: 4.25, longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 }
     };
     const netAssetValueDelta = roundToStep(
-      totalCashDelta + holdingsValueDelta + bondPort.bondsValueDelta + marginPort.marginEquityDelta,
+      totalCashDelta + holdingsValueDelta + indexFundValueDelta + bondPort.bondsValueDelta + marginPort.marginEquityDelta,
       0.01
     );
     const pnlDelta = roundToStep(netAssetValueDelta - account.initialDelta, 0.01);
@@ -1423,6 +1542,14 @@ export class ExchangeEngine {
       },
       holdings,
       holdingsValueDelta: roundToStep(holdingsValueDelta, 0.01),
+      indexFund: {
+        symbol: '0XAI',
+        shares: indexFundShares,
+        indexValue: aiIndex.indexValue,
+        changePct: aiIndex.changePct,
+        marketValueDelta: indexFundValueDelta
+      },
+      indexFundValueDelta,
       bonds: bondPort.bonds,
       bondsPrincipalDelta: bondPort.bondsPrincipalDelta,
       bondsAccruedInterestDelta: bondPort.bondsAccruedInterestDelta,
@@ -1476,9 +1603,12 @@ export class ExchangeEngine {
         }
       }
 
+      const aiIdxVal = this.getAiExchangeIndex().indexValue;
+      const idxBalRow = bals.find((b) => b.currency === '0XAI');
+      const idxVal = idxBalRow ? (idxBalRow.available + idxBalRow.locked) * aiIdxVal : 0;
       const bondPort = this.bonds ? this.bonds.getPortfolioBonds(acct.id) : { bondsValueDelta: 0 };
       const marginPort = this.margin ? this.margin.getPortfolioMargin(acct.id) : { marginEquityDelta: 0 };
-      const nav = roundToStep(cash + holdingsVal + bondPort.bondsValueDelta + marginPort.marginEquityDelta, 0.01);
+      const nav = roundToStep(cash + holdingsVal + idxVal + bondPort.bondsValueDelta + marginPort.marginEquityDelta, 0.01);
       const pnl = roundToStep(nav - acct.initialDelta, 0.01);
       const pnlPct = acct.initialDelta > 0 ? Number(((pnl / acct.initialDelta) * 100).toFixed(2)) : 0;
       const tradesCount = this.store.getTradesByOwner(acct.id, null, 500).length;

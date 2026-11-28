@@ -573,4 +573,78 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await app.close();
     }
   });
+
+  it('13. 0XAI AI Exchange Index Fund, algorithmic monetary supply, user circulation, economy debt, and Bollinger Band UI toggles', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const idxBefore = await (await fetch(`${app.url}/api/sim/index`)).json();
+      assert.equal(idxBefore.symbol, '0XAI');
+      assert.equal(idxBefore.constituentsCount, 20);
+      assert.ok(idxBefore.indexValue > 500 && idxBefore.indexValue < 2000);
+
+      // Buy Δ10,000 of 0XAI Index Fund as alice
+      const buyIdx = await (
+        await fetch(`${app.url}/api/sim/index/buy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({ amountDelta: 10000 })
+        })
+      ).json();
+      assert.equal(buyIdx.ok, true);
+      assert.ok(buyIdx.shares > 0);
+      assert.ok(buyIdx.portfolio.indexFundValueDelta >= 9990 && buyIdx.portfolio.indexFundValueDelta <= 10010);
+
+      // Buy a Δ5,000 Treasury Bond & open a 3x Margin Long to generate sovereign + margin debt
+      await fetch(`${app.url}/api/sim/bonds/buy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+        body: JSON.stringify({ seriesCode: 'DTB-1Y', principalDelta: 5000 })
+      });
+      await fetch(`${app.url}/api/sim/margin/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'bob' },
+        body: JSON.stringify({ symbol: 'VRTX', side: 'LONG', leverage: 3, quantity: 30 })
+      });
+
+      const cbState = await (await fetch(`${app.url}/api/sim/central-bank/state`)).json();
+      const ms = cbState.monetarySupply;
+      assert.ok(ms.userCirculatingDelta > 0);
+      assert.ok(ms.marketMakerFloatDelta > 0);
+      assert.ok(
+        ms.estimatedTotalDeltaInCirculation > ms.userCirculatingDelta,
+        'Estimated total Δ in circulation must include maker/taker liquidity float above user cash'
+      );
+      assert.ok(ms.activeSovereignDebtDelta >= 5000, 'Sovereign bond debt must be tracked');
+      assert.ok(ms.activeMarginDebtDelta > 0, 'Margin borrowed debt must be tracked');
+      assert.ok(
+        ms.totalDebtTransactedDelta >= ms.activeSovereignDebtDelta + ms.activeMarginDebtDelta - 10,
+        'Total economy debt transacted must include sovereign + margin debt'
+      );
+      assert.equal(cbState.aiIndex.indexValue, (await (await fetch(`${app.url}/api/sim/overview`)).json()).aiIndex.indexValue);
+
+      // Redeem 0XAI Index Fund units
+      const sellIdx = await (
+        await fetch(`${app.url}/api/sim/index/sell`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({ shares: buyIdx.shares })
+        })
+      ).json();
+      assert.equal(sellIdx.ok, true);
+      assert.equal(sellIdx.portfolio.indexFund.shares, 0);
+
+      // Verify per-SMA Bollinger Band toggles exist in UI HTML
+      const html = await (await fetch(`${app.url}/`)).text();
+      for (const p of [20, 50, 100, 200]) {
+        assert.ok(html.includes(`data-bb="${p}"`), `Missing Bollinger Band toggle for SMA${p}`);
+      }
+    } finally {
+      await app.close();
+    }
+  });
 });

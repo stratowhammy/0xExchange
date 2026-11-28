@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>0xExchange — Securities &amp; Commodities Exchange</title>
   <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -145,11 +145,23 @@
                 <span class="muted small" id="chart-band-info">Scroll to zoom · Drag to pan</span>
               </div>
               <div class="chart-controls-row">
-                <div class="sma-toggles" aria-label="Moving Average Overlays">
-                  <button type="button" class="sma-chip active" data-sma="20"><span class="sma-dot" style="background:#38bdf8"></span>SMA20</button>
-                  <button type="button" class="sma-chip" data-sma="50"><span class="sma-dot" style="background:#f59e0b"></span>SMA50</button>
-                  <button type="button" class="sma-chip" data-sma="100"><span class="sma-dot" style="background:#c084fc"></span>SMA100</button>
-                  <button type="button" class="sma-chip" data-sma="200"><span class="sma-dot" style="background:#f472b6"></span>SMA200</button>
+                <div class="sma-toggles" aria-label="Moving Average and Bollinger Band Overlays">
+                  <span class="sma-bb-group">
+                    <button type="button" class="sma-chip active" data-sma="20"><span class="sma-dot" style="background:#38bdf8"></span>SMA20</button>
+                    <button type="button" class="bb-chip" data-bb="20" title="Toggle Bollinger Bands (20, 2σ)">BB</button>
+                  </span>
+                  <span class="sma-bb-group">
+                    <button type="button" class="sma-chip" data-sma="50"><span class="sma-dot" style="background:#f59e0b"></span>SMA50</button>
+                    <button type="button" class="bb-chip" data-bb="50" title="Toggle Bollinger Bands (50, 2σ)">BB</button>
+                  </span>
+                  <span class="sma-bb-group">
+                    <button type="button" class="sma-chip" data-sma="100"><span class="sma-dot" style="background:#c084fc"></span>SMA100</button>
+                    <button type="button" class="bb-chip" data-bb="100" title="Toggle Bollinger Bands (100, 2σ)">BB</button>
+                  </span>
+                  <span class="sma-bb-group">
+                    <button type="button" class="sma-chip" data-sma="200"><span class="sma-dot" style="background:#f472b6"></span>SMA200</button>
+                    <button type="button" class="bb-chip" data-bb="200" title="Toggle Bollinger Bands (200, 2σ)">BB</button>
+                  </span>
                 </div>
                 <div class="chart-ranges" aria-label="Zoom Range">
                   <button type="button" class="btn-chip" data-range="30">30</button>
@@ -512,12 +524,32 @@
     <section id="view-central-bank" class="view">
       <div class="view-header">
         <div>
-          <h2>Central Bank of Delta — Monetary Policy</h2>
-          <p class="muted">Official monetary policy releases, benchmark interest rates, and sovereign yield curve data for the Delta currency zone.</p>
+          <h2>Central Bank of Delta — Monetary Policy &amp; Credit</h2>
+          <p class="muted">Official monetary policy releases, benchmark interest rates, circulating Δ estimates, economy debt, and the synchronized 0XAI AI Exchange Index.</p>
         </div>
         <div class="view-actions">
           <button class="btn btn-ghost btn-sm" id="btn-cb-toggle-mode">Summary View</button>
           <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="http://127.0.0.1:8090" target="_blank" rel="noopener">Central Bank Portal ↗</a>
+        </div>
+      </div>
+
+      <!-- Synchronized Monetary Supply, Debt & Market & Credit Strip -->
+      <div class="cb-supply-strip" id="cb-supply-strip"></div>
+
+      <!-- 0XAI AI Exchange Index Fund Investment Bar -->
+      <div class="panel index-fund-bar" id="index-fund-panel" style="margin-bottom:12px;">
+        <div class="panel-header" style="flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3>0XAI — AI Exchange Composite Index Fund</h3>
+            <div class="small muted" id="index-fund-subtitle">Tracks all 20 listed AI companies (Base 1,000) · Synchronized with Central Bank Market &amp; Credit</div>
+          </div>
+          <div class="inline-form">
+            <span class="mono" id="index-fund-live-quote" style="font-weight:700;font-size:15px;">Δ1,000.00</span>
+            <span class="small muted" id="index-fund-user-holding">Holdings: 0 units (Δ0.00)</span>
+            <input type="number" id="index-buy-amount" min="10" step="100" value="5000" style="width:110px;" />
+            <button type="button" class="btn btn-buy btn-sm" id="btn-buy-index">Invest Δ in 0XAI</button>
+            <button type="button" class="btn btn-sell btn-sm" id="btn-sell-index-all">Redeem All 0XAI</button>
+          </div>
         </div>
       </div>
 
@@ -554,6 +586,6 @@
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=11" type="module"></script>
+  <script src="/app.js?v=12" type="module"></script>
 </body>
 </html>

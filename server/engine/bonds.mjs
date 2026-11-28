@@ -314,6 +314,93 @@ export class TreasuryBondManager {
     return initial;
   }
 
+  getMonetarySupplyMetrics(now = Date.now()) {
+    const allBalances = this.store.getAllBalances();
+    const fiatSym = this.exchange.fiat.symbol;
+    const accounts = this.store.getAccounts().filter((a) => a.role === 'STUDENT');
+    const studentIds = new Set(accounts.map((a) => a.id));
+
+    let userAvailableDelta = 0;
+    let userLockedDelta = 0;
+    for (const b of allBalances) {
+      if (b.currency === fiatSym && studentIds.has(b.accountId)) {
+        userAvailableDelta += b.available;
+        userLockedDelta += b.locked;
+      }
+    }
+    const userCirculatingDelta = roundToStep(userAvailableDelta + userLockedDelta, 0.01);
+
+    // Algorithmic estimate of Market-Maker & Taker working Δ liquidity in circulation:
+    // 1.25x total resting order-book depth (bid + ask notional across all 24 markets, including 25% clearing reserve)
+    // + 0.35x 24h exchange settlement turnover (intraday velocity float between makers & takers)
+    let orderBookLiquidityDelta = 0;
+    for (const [sym, book] of this.exchange.books.entries()) {
+      for (const o of book.bids) orderBookLiquidityDelta += o.remaining * o.price;
+      for (const o of book.asks) orderBookLiquidityDelta += o.remaining * o.price;
+    }
+    orderBookLiquidityDelta = roundToStep(orderBookLiquidityDelta, 0.01);
+
+    const overview = this.exchange.getOverview();
+    const settlementVelocityFloatDelta = roundToStep(Number(overview.totalVolumeDelta || 0) * 0.35, 0.01);
+    const marketMakerFloatDelta = roundToStep(orderBookLiquidityDelta * 1.25 + settlementVelocityFloatDelta, 0.01);
+
+    // Debt transacted in Δ: Sovereign Treasury Bonds + Private Margin/Short Credit
+    const allBonds = this.store.getAllTreasuryBonds().map((b) => this.valuateBond(b, now));
+    const activeBonds = allBonds.filter((b) => b.status === 'ACTIVE');
+    const activeSovereignDebtDelta = roundToStep(
+      activeBonds.reduce((s, b) => s + Number(b.principalDelta || 0) + Number(b.accruedInterestDelta || 0), 0),
+      0.01
+    );
+    const cumulativeSovereignDebtIssuedDelta = roundToStep(
+      allBonds.reduce((s, b) => s + Number(b.principalDelta || 0), 0),
+      0.01
+    );
+
+    const allMarginRows = this.store.db.prepare('SELECT * FROM margin_positions').all().map((r) => this.store._mapMarginRow(r));
+    const openMargins = allMarginRows.filter((p) => p.status === 'OPEN');
+    const activeMarginDebtDelta = roundToStep(
+      openMargins.reduce((s, p) => {
+        const val = this.exchange.margin ? this.exchange.margin.valuatePosition(p, now) : p;
+        return s + Number(p.borrowedDelta || 0) + Number(val.accruedInterestDelta || 0);
+      }, 0),
+      0.01
+    );
+    const cumulativeMarginDebtIssuedDelta = roundToStep(
+      allMarginRows.reduce((s, p) => s + Number(p.borrowedDelta || 0), 0),
+      0.01
+    );
+
+    const activeEconomyDebtDelta = roundToStep(activeSovereignDebtDelta + activeMarginDebtDelta, 0.01);
+    const totalDebtTransactedDelta = roundToStep(
+      cumulativeSovereignDebtIssuedDelta + cumulativeMarginDebtIssuedDelta,
+      0.01
+    );
+
+    const estimatedTotalDeltaInCirculation = roundToStep(
+      userCirculatingDelta + marketMakerFloatDelta + activeSovereignDebtDelta + activeMarginDebtDelta,
+      0.01
+    );
+
+    return {
+      estimatedTotalDeltaInCirculation,
+      userCirculatingDelta,
+      userAvailableDelta: roundToStep(userAvailableDelta, 0.01),
+      userLockedDelta: roundToStep(userLockedDelta, 0.01),
+      marketMakerFloatDelta,
+      orderBookLiquidityDelta,
+      settlementVelocityFloatDelta,
+      activeSovereignDebtDelta,
+      cumulativeSovereignDebtIssuedDelta,
+      activeMarginDebtDelta,
+      cumulativeMarginDebtIssuedDelta,
+      activeEconomyDebtDelta,
+      totalDebtTransactedDelta,
+      openMarginPositionCount: openMargins.length,
+      algorithmFormula:
+        'User Cash (Δ) + Maker/Taker Working Float (1.25× 24-market order-book depth + 0.35× 24h turnover) + Active Sovereign Bonds + Active Margin Credit'
+    };
+  }
+
   getPolicyState() {
     const row = this._ensureInitialPolicy();
     return {
@@ -321,6 +408,8 @@ export class TreasuryBondManager {
       deltaCbUrl: this.deltaCbUrl,
       borrowRates: this.getBorrowRates(row),
       autopilot: this.getAutopilotConfig(),
+      aiIndex: this.exchange.getAiExchangeIndex(),
+      monetarySupply: this.getMonetarySupplyMetrics(),
       offerings: this.getOfferings()
     };
   }
@@ -723,6 +812,9 @@ export class TreasuryBondManager {
     const activePrincipalDelta = roundToStep(active.reduce((s, b) => s + b.principalDelta, 0), 0.01);
     const activeAccruedInterestDelta = roundToStep(active.reduce((s, b) => s + b.accruedInterestDelta, 0), 0.01);
 
+    const monetarySupply = this.getMonetarySupplyMetrics(now);
+    const aiIndex = this.exchange.getAiExchangeIndex();
+
     return {
       circulatingDelta: roundToStep(circulatingDelta, 0.01),
       lockedDelta: roundToStep(lockedDelta, 0.01),
@@ -732,6 +824,8 @@ export class TreasuryBondManager {
       activePrincipalDelta,
       activeAccruedInterestDelta,
       policyRate: this.getPolicyState().policyRate,
+      aiIndex,
+      monetarySupply,
       bonds: allBonds
     };
   }
@@ -761,10 +855,8 @@ export class TreasuryBondManager {
     const summary = this.getBondsSummary();
     const markets = overview.markets || [];
     const findPrice = (s) => markets.find((m) => m.symbol === s)?.currentPrice ?? null;
-    const equities = markets.filter((m) => m.category === 'AI Equity');
-    const exchangeIndex = equities.length
-      ? Number((equities.reduce((sum, m) => sum + m.currentPrice, 0) / equities.length).toFixed(2))
-      : null;
+    const aiIndex = overview.aiIndex || this.exchange.getAiExchangeIndex();
+    const borrowRates = this.getBorrowRates();
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
@@ -773,7 +865,10 @@ export class TreasuryBondManager {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          exchangeIndex,
+          exchangeIndex: aiIndex.indexValue,
+          aiIndex,
+          borrowRates,
+          monetarySupply: summary.monetarySupply,
           ohmPrice: findPrice('OHM'),
           ztaPrice: findPrice('ZTA'),
           nrgPrice: findPrice('NRG'),

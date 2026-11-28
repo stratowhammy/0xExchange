@@ -1,4 +1,4 @@
-const UI_VERSION = '2026-11-28-margin1';
+const UI_VERSION = '2026-11-28-bb1';
 
 const state = {
   activeView: 'trade',
@@ -13,6 +13,7 @@ const state = {
   chartNeedsFit: true,
   lastChartKey: null,
   smaOverlays: { 20: true, 50: false, 100: false, 200: false },
+  bbOverlays: { 20: false, 50: false, 100: false, 200: false },
   activeSubTab: 'tape',
   overview: null,
   dossier: null,
@@ -132,10 +133,12 @@ async function loadActiveAsset() {
 
 async function loadPortfolio() {
   state.portfolio = await api(`/api/sim/accounts/${encodeURIComponent(state.activeAccountId)}/portfolio`);
-  $('header-nav-value').textContent = fmtDelta(state.portfolio.netAssetValueDelta, 2);
+  const pnlSign = state.portfolio.pnlPct >= 0 ? '+' : '';
+  $('header-nav-value').textContent = `${fmtDelta(state.portfolio.netAssetValueDelta, 2)} (${pnlSign}${state.portfolio.pnlPct.toFixed(2)}%)`;
   syncTicketAvailable();
   if (state.activeView === 'portfolio') renderPortfolioView();
   if (state.activeView === 'bonds') renderBondsView();
+  if (state.activeView === 'central-bank') renderCentralBankView();
   if (
     state.activeSubTab === 'open-orders' ||
     state.activeSubTab === 'my-trades' ||
@@ -208,24 +211,41 @@ function renderTopBenchmarks() {
       <span class="bench-tag">DELTA CB</span>
     </div>
   `;
+  const aiIdx = state.overview.aiIndex;
+  const idxPill = aiIdx
+    ? (() => {
+        const cls = aiIdx.changePct >= 0 ? 'up' : 'down';
+        const sign = aiIdx.changePct >= 0 ? '+' : '';
+        return `
+          <div class="bench-pill" id="topbar-index-pill" title="0XAI AI Exchange Composite Index Fund (Click to invest)">
+            <span class="bench-sym" style="color:#67e8f9;">0XAI</span>
+            <span class="mono">${fmtDelta(aiIdx.indexValue, 2)}</span>
+            <span class="${cls} mono">${fmtSignedDelta(aiIdx.changeDelta, 2)} (${sign}${aiIdx.changePct.toFixed(2)}%)</span>
+          </div>
+        `;
+      })()
+    : '';
+
   const benchTickers = ['OHM', 'ZTA', 'NRG', 'CMP'];
   const pills = benchTickers
     .map((sym) => {
       const m = state.overview.markets.find((x) => x.symbol === sym);
       if (!m) return '';
+      const rawDiff = Number(m.currentPrice) - Number(m.openPrice || m.initialPrice || m.currentPrice);
       const cls = m.changePct >= 0 ? 'up' : 'down';
       const sign = m.changePct >= 0 ? '+' : '';
       return `
         <div class="bench-pill" data-jump-symbol="${m.symbol}">
           <span class="bench-sym">${m.symbol}</span>
           <span class="mono">${fmtDeltaPrice(m.currentPrice, m)}</span>
-          <span class="${cls} mono">${sign}${m.changePct.toFixed(2)}%</span>
+          <span class="${cls} mono">${fmtSignedDelta(rawDiff, stepDecimals(m.pricePrecision))} (${sign}${m.changePct.toFixed(2)}%)</span>
         </div>
       `;
     })
     .join('');
-  bar.innerHTML = cbPill + pills;
+  bar.innerHTML = cbPill + idxPill + pills;
   $('topbar-cb-pill')?.addEventListener('click', () => switchView('bonds'));
+  $('topbar-index-pill')?.addEventListener('click', () => switchView('central-bank'));
   bar.querySelectorAll('[data-jump-symbol]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jumpSymbol, true));
   });
@@ -253,6 +273,7 @@ function renderWatchlist() {
       const cls = m.changePct >= 0 ? 'up' : 'down';
       const sign = m.changePct >= 0 ? '+' : '';
       const msLeft = m.nextTickAt ? Math.max(0, m.nextTickAt - now) : m.msUntilTick;
+      const rawDiff = Number(m.currentPrice) - Number(m.openPrice || m.initialPrice || m.currentPrice);
       return `
         <div class="watch-row ${active}" data-symbol="${m.symbol}">
           <div>
@@ -264,7 +285,7 @@ function renderWatchlist() {
           </div>
           <div class="watch-right">
             <div>${fmtDeltaPrice(m.currentPrice, m)}</div>
-            <div class="small ${cls}">${sign}${m.changePct.toFixed(2)}%</div>
+            <div class="small ${cls}">${fmtSignedDelta(rawDiff, stepDecimals(m.pricePrecision))} (${sign}${m.changePct.toFixed(2)}%)</div>
           </div>
         </div>
       `;
@@ -287,8 +308,9 @@ function renderActiveAsset() {
   $('active-price').textContent = fmtDeltaPrice(market.currentPrice, asset);
 
   const chgEl = $('active-change');
+  const rawDiff = Number(market.currentPrice) - Number(market.openPrice || asset.initialPrice || market.currentPrice);
   const sign = market.changePct >= 0 ? '+' : '';
-  chgEl.textContent = `${sign}${market.changePct.toFixed(2)}%`;
+  chgEl.textContent = `${fmtSignedDelta(rawDiff, stepDecimals(asset.pricePrecision))} (${sign}${market.changePct.toFixed(2)}%)`;
   chgEl.className = `stat-value ${market.changePct >= 0 ? 'up' : 'down'}`;
 
   $('active-highlow').textContent = `${fmtDeltaPrice(market.highPrice, asset)} / ${fmtDeltaPrice(market.lowPrice, asset)}`;
@@ -374,8 +396,10 @@ const tv = {
   candleSeries: null,
   volumeSeries: null,
   smaSeries: {},
+  bbSeries: {},
   candles: [],
   smaByTime: {},
+  bbByTime: {},
   candleByTime: new Map()
 };
 
@@ -391,6 +415,31 @@ function computeSMA(candles, period) {
     }
   }
   return out;
+}
+
+function computeBollingerBands(candles, period, stdDevMult = 2) {
+  const upper = [];
+  const lower = [];
+  const byTime = new Map();
+  if (candles.length < period) return { upper, lower, byTime };
+  for (let i = period - 1; i < candles.length; i++) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j++) sum += candles[j].close;
+    const mean = sum / period;
+    let sqSum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const diff = candles[j].close - mean;
+      sqSum += diff * diff;
+    }
+    const std = Math.sqrt(sqSum / period);
+    const u = mean + stdDevMult * std;
+    const l = Math.max(0.01, mean - stdDevMult * std);
+    const t = candles[i].time;
+    upper.push({ time: t, value: u });
+    lower.push({ time: t, value: l });
+    byTime.set(t, { upper: u, lower: l, mid: mean });
+  }
+  return { upper, lower, byTime };
 }
 
 function normalizeTvCandles(rawCandles) {
@@ -430,22 +479,34 @@ function renderChartLegend(timeSec = null) {
   const asset = state.dossier.asset;
   const cls = c.close >= c.open ? 'up' : 'down';
 
+  const barDiff = c.close - c.open;
+  const barPct = c.open > 0 ? (barDiff / c.open) * 100 : 0;
+
   const smaItems = SMA_CONFIGS.filter((cfg) => state.smaOverlays[cfg.period])
     .map((cfg) => {
       const val = tv.smaByTime[cfg.period]?.get(c.time);
-      return `<span style="color:${cfg.color}">${cfg.label}: ${val !== undefined ? fmtPrice(val, asset) : 'n/a'}</span>`;
+      return `<span style="color:${cfg.color}">${cfg.label}: ${val !== undefined ? fmtDeltaPrice(val, asset) : 'n/a'}</span>`;
+    })
+    .join('');
+
+  const bbItems = SMA_CONFIGS.filter((cfg) => state.bbOverlays[cfg.period])
+    .map((cfg) => {
+      const b = tv.bbByTime[cfg.period]?.get(c.time);
+      return `<span style="color:${cfg.color};opacity:0.85;">BB${cfg.period}: ${b ? `${fmtDeltaPrice(b.upper, asset)} / ${fmtDeltaPrice(b.lower, asset)}` : 'n/a'}</span>`;
     })
     .join('');
 
   legendEl.innerHTML = `
     <span>${formatAxisTime(c.time)}</span>
-    <span>O <strong class="${cls}">${fmtPrice(c.open, asset)}</strong></span>
-    <span>H <strong class="${cls}">${fmtPrice(c.high, asset)}</strong></span>
-    <span>L <strong class="${cls}">${fmtPrice(c.low, asset)}</strong></span>
-    <span>C <strong class="${cls}">${fmtPrice(c.close, asset)}</strong></span>
+    <span>O <strong class="${cls}">${fmtDeltaPrice(c.open, asset)}</strong></span>
+    <span>H <strong class="${cls}">${fmtDeltaPrice(c.high, asset)}</strong></span>
+    <span>L <strong class="${cls}">${fmtDeltaPrice(c.low, asset)}</strong></span>
+    <span>C <strong class="${cls}">${fmtDeltaPrice(c.close, asset)}</strong></span>
+    <span class="${cls}"><strong>${fmtSignedDelta(barDiff, stepDecimals(asset.pricePrecision))} (${barPct >= 0 ? '+' : ''}${barPct.toFixed(2)}%)</strong></span>
     <span>Vol <strong>${fmtNum(c.volume, stepDecimals(asset.qtyPrecision))}</strong></span>
     <span class="muted">(${tv.candles.length} bars)</span>
     ${smaItems}
+    ${bbItems}
   `;
 }
 
@@ -520,6 +581,26 @@ function ensureTvChart() {
       crosshairMarkerVisible: true,
       visible: Boolean(state.smaOverlays[cfg.period])
     });
+    tv.bbSeries[cfg.period] = {
+      upper: tv.chart.addLineSeries({
+        color: cfg.color,
+        lineWidth: 1,
+        lineStyle: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        visible: Boolean(state.bbOverlays[cfg.period])
+      }),
+      lower: tv.chart.addLineSeries({
+        color: cfg.color,
+        lineWidth: 1,
+        lineStyle: 2,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        visible: Boolean(state.bbOverlays[cfg.period])
+      })
+    };
   }
 
   tv.chart.subscribeCrosshairMove((param) => {
@@ -618,6 +699,15 @@ function renderChart() {
     tv.smaByTime[cfg.period] = new Map(smaData.map((pt) => [pt.time, pt.value]));
     tv.smaSeries[cfg.period].setData(smaData);
     tv.smaSeries[cfg.period].applyOptions({ visible: Boolean(state.smaOverlays[cfg.period]) });
+
+    const bbData = computeBollingerBands(candles, cfg.period, 2);
+    tv.bbByTime[cfg.period] = bbData.byTime;
+    if (tv.bbSeries[cfg.period]) {
+      tv.bbSeries[cfg.period].upper.setData(bbData.upper);
+      tv.bbSeries[cfg.period].lower.setData(bbData.lower);
+      tv.bbSeries[cfg.period].upper.applyOptions({ visible: Boolean(state.bbOverlays[cfg.period]) });
+      tv.bbSeries[cfg.period].lower.applyOptions({ visible: Boolean(state.bbOverlays[cfg.period]) });
+    }
   }
 
   const chartKey = `${asset.symbol}:${state.chartInterval}`;
@@ -1629,11 +1719,55 @@ function renderCentralBankView() {
   const deltaCbUrl = cb?.deltaCbUrl || 'http://127.0.0.1:8090';
   $('btn-cb-open-standalone').href = deltaCbUrl;
 
+  const supplyStrip = $('cb-supply-strip');
+  if (supplyStrip && cb) {
+    const ms = cb.monetarySupply || {};
+    const idx = cb.aiIndex || state.overview?.aiIndex;
+    const rates = cb.borrowRates || { longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 };
+    const idxCls = (idx?.changePct ?? 0) >= 0 ? 'up' : 'down';
+    const idxSign = (idx?.changePct ?? 0) >= 0 ? '+' : '';
+    supplyStrip.innerHTML = `
+      <div class="kpi-card" title="${ms.algorithmFormula || ''}">
+        <div class="stat-label">Est. Total Δ in Circulation (Makers + Takers)</div>
+        <div class="stat-value" style="color:#67e8f9;">${fmtDelta(ms.estimatedTotalDeltaInCirculation || 0, 2)}</div>
+        <div class="small muted">Maker/Taker Float: ${fmtDelta(ms.marketMakerFloatDelta || 0, 0)} · Depth: ${fmtDelta(ms.orderBookLiquidityDelta || 0, 0)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">User-Circulating Δ Cash</div>
+        <div class="stat-value">${fmtDelta(ms.userCirculatingDelta || 0, 2)}</div>
+        <div class="small muted">Avail: ${fmtDelta(ms.userAvailableDelta || 0, 0)} · Locked: ${fmtDelta(ms.userLockedDelta || 0, 0)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">Economy Debt Transacted in Δ</div>
+        <div class="stat-value" style="color:var(--amber);">${fmtDelta(ms.totalDebtTransactedDelta || 0, 2)}</div>
+        <div class="small muted">Active Debt: ${fmtDelta(ms.activeEconomyDebtDelta || 0, 0)} (Bonds ${fmtDelta(ms.activeSovereignDebtDelta || 0, 0)} + Margin ${fmtDelta(ms.activeMarginDebtDelta || 0, 0)})</div>
+      </div>
+      <div class="kpi-card">
+        <div class="stat-label">Market &amp; Credit — 0XAI Index</div>
+        <div class="stat-value ${idxCls}">${idx ? fmtDelta(idx.indexValue, 2) : 'Δ1,000.00'}</div>
+        <div class="small muted">${idx ? `${fmtSignedDelta(idx.changeDelta, 2)} (${idxSign}${idx.changePct.toFixed(2)}%)` : ''} · Borrow ${Number(rates.longBorrowRatePct).toFixed(2)}% / ${Number(rates.shortBorrowRatePct).toFixed(2)}%</div>
+      </div>
+    `;
+  }
+
+  const idx = cb?.aiIndex || state.overview?.aiIndex;
+  if (idx && $('index-fund-live-quote')) {
+    const cls = idx.changePct >= 0 ? 'up' : 'down';
+    const sign = idx.changePct >= 0 ? '+' : '';
+    $('index-fund-live-quote').innerHTML = `${fmtDelta(idx.indexValue, 2)} <span class="${cls} small">${fmtSignedDelta(idx.changeDelta, 2)} (${sign}${idx.changePct.toFixed(2)}%)</span>`;
+  }
+  const idxHold = state.portfolio?.indexFund;
+  if ($('index-fund-user-holding')) {
+    $('index-fund-user-holding').textContent = idxHold
+      ? `Holdings: ${Number(idxHold.shares || 0).toFixed(4)} units (${fmtDelta(idxHold.marketValueDelta || 0, 2)})`
+      : 'Holdings: 0 units (Δ0.00)';
+  }
+
   const iframePanel = $('cb-iframe-panel');
   const nativePanel = $('cb-native-panel');
   iframePanel.classList.toggle('hidden', state.cbUseNative);
   nativePanel.classList.toggle('hidden', !state.cbUseNative);
-  $('btn-cb-toggle-mode').textContent = state.cbUseNative ? 'Switch to Full Tabler Dashboard' : 'Switch to Native Quick Desk';
+  $('btn-cb-toggle-mode').textContent = state.cbUseNative ? 'Full Central Bank View' : 'Summary View';
 
   if (!state.cbUseNative) {
     const iframe = $('cb-dashboard-iframe');
@@ -1889,6 +2023,53 @@ function bindEvents() {
       }
       renderChartLegend(null);
     });
+  });
+
+  document.querySelectorAll('.sma-toggles .bb-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const period = Number(btn.dataset.bb);
+      state.bbOverlays[period] = !state.bbOverlays[period];
+      btn.classList.toggle('active', state.bbOverlays[period]);
+      if (tv.bbSeries[period]) {
+        tv.bbSeries[period].upper.applyOptions({ visible: Boolean(state.bbOverlays[period]) });
+        tv.bbSeries[period].lower.applyOptions({ visible: Boolean(state.bbOverlays[period]) });
+      }
+      renderChartLegend(null);
+    });
+  });
+
+  $('btn-buy-index')?.addEventListener('click', async () => {
+    try {
+      const amountDelta = Number($('index-buy-amount').value);
+      const res = await api('/api/sim/index/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amountDelta })
+      });
+      showToast(`Invested ${fmtDelta(res.amountDelta, 2)} in 0XAI (${res.shares} units @ ${fmtDelta(res.index.indexValue, 2)})`, 'success');
+      await Promise.all([loadPortfolio(), loadCentralBankAndBonds(false), loadOverview()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('btn-sell-index-all')?.addEventListener('click', async () => {
+    try {
+      const shares = Number(state.portfolio?.indexFund?.shares || 0);
+      if (shares <= 0) {
+        showToast('No 0XAI Index Fund units to redeem.', 'info');
+        return;
+      }
+      const res = await api('/api/sim/index/sell', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ shares })
+      });
+      showToast(`Redeemed ${res.shares} 0XAI units for ${fmtDelta(res.proceedsDelta, 2)}`, 'success');
+      await Promise.all([loadPortfolio(), loadCentralBankAndBonds(false), loadOverview()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   });
 
   document.querySelectorAll('.sub-tab').forEach((tab) => {
