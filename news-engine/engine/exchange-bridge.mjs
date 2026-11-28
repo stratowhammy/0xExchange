@@ -8,7 +8,7 @@ const rootDir = path.resolve(__dirname, '..', '..');
 export class ExchangeBridge {
   constructor({
     exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
-    newsBaseUrl = process.env.NEWS_PUBLIC_URL || 'http://127.0.0.1:8090',
+    newsBaseUrl = process.env.NEWS_PUBLIC_URL || 'http://127.0.0.1:8095',
     apiKey = process.env.NEWS_API_KEY || '0xnews-local-key'
   } = {}) {
     this.exchangeUrl = exchangeUrl.replace(/\/$/, '');

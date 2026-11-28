@@ -62,9 +62,9 @@ function serveStatic(res, reqPath) {
 
 export async function createNewsServer({
   dbPath = path.join(rootDir, 'data', 'news-engine.db'),
-  port = Number(process.env.NEWS_PORT || 8090),
+  port = Number(process.env.NEWS_PORT || 8095),
   exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
-  newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8090)}`,
+  newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8095)}`,
   startScheduler = true,
   seedInitial = true,
   autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000)

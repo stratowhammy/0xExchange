@@ -12,7 +12,7 @@ export class NewsService {
   constructor({
     dbPath,
     exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
-    newsBaseUrl = process.env.NEWS_PUBLIC_URL || 'http://127.0.0.1:8090',
+    newsBaseUrl = process.env.NEWS_PUBLIC_URL || 'http://127.0.0.1:8095',
     autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000),
     paused = false,
     seedInitial = true
