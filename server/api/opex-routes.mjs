@@ -5,7 +5,7 @@ export function sendJson(res, status, data) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Account-Id'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Account-Id, X-Session-Token'
   });
   res.end(JSON.stringify(data));
 }
@@ -39,12 +39,17 @@ export async function parseRequestParams(req, urlObj) {
   return params;
 }
 
-function getAccountId(req, params) {
-  return (
-    req.headers['x-account-id'] ||
-    params.accountId ||
-    'alice'
-  );
+export function resolveEffectiveAccountId(req, params, exchange, fallback = 'alice') {
+  const auth = exchange?.auth ? exchange.auth.resolveRequestAuth(req) : null;
+  if (auth && auth.invalidToken) {
+    const err = new Error('Session expired or invalid. Please sign in again.');
+    err.statusCode = 401;
+    throw err;
+  }
+  if (auth && auth.authenticated && auth.isStudent) {
+    return auth.accountId;
+  }
+  return req.headers['x-account-id'] || params.accountId || auth?.accountId || fallback;
 }
 
 /**
@@ -156,7 +161,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     if (method === 'POST' && pathname === '/api/v3/order') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const enforceBand = params.enforceBand === 'false' || params.enforceBand === false ? false : true;
       const propagate = params.propagate === 'false' || params.propagate === false ? false : true;
 
@@ -238,7 +243,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     if (method === 'DELETE' && pathname === '/api/v3/order') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const cancelled = exchange.cancelOrder({
         accountId,
         symbol: params.symbol,
@@ -249,7 +254,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     if (method === 'GET' && pathname === '/api/v3/openOrders') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const cleanSymbol = params.symbol ? exchange.normalizeTicker(params.symbol) : null;
       const orders = exchange.store
         .getOrdersByOwner(accountId, cleanSymbol, 100)
@@ -259,7 +264,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     if (method === 'GET' && pathname === '/api/v3/allOrders') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const cleanSymbol = params.symbol ? exchange.normalizeTicker(params.symbol) : null;
       const limit = Number(params.limit || 25);
       return sendJson(res, 200, exchange.store.getOrdersByOwner(accountId, cleanSymbol, limit));
@@ -267,7 +272,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     if (method === 'GET' && pathname === '/api/v3/myTrades') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const cleanSymbol = params.symbol ? exchange.normalizeTicker(params.symbol) : null;
       const limit = Number(params.limit || 25);
       return sendJson(res, 200, exchange.store.getTradesByOwner(accountId, cleanSymbol, limit));
@@ -275,6 +280,6 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
 
     return false;
   } catch (err) {
-    return sendJson(res, 400, { code: -1000, msg: err.message });
+    return sendJson(res, err.statusCode || 400, { code: -1000, msg: err.message });
   }
 }

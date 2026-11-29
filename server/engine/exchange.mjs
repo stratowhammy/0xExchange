@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ExchangeStore } from '../db/store.mjs';
+import { AuthManager } from './auth.mjs';
+import { BackupManager } from './backups.mjs';
 import { TreasuryBondManager } from './bonds.mjs';
+import { EtfManager } from './etfs.mjs';
 import { MarginManager } from './margin.mjs';
 import { MarketHoursManager } from './market-hours.mjs';
 import { createPrng, generateNaturalCandles, randn } from './market-model.mjs';
@@ -26,7 +29,8 @@ export class ExchangeEngine {
     catalogPath = path.join(rootDir, 'config', 'exchange-catalog.json'),
     interconnectionsPath = path.join(rootDir, 'config', 'interconnections.json'),
     scenariosPath = path.join(rootDir, 'config', 'scenarios.json'),
-    deltaCbUrl = null
+    deltaCbUrl = null,
+    backupDir = null
   } = {}) {
     this.catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
     this.interconnections = JSON.parse(fs.readFileSync(interconnectionsPath, 'utf8'));
@@ -63,9 +67,12 @@ export class ExchangeEngine {
     this.subscribers = new Set();
 
     this._initOrLoadState();
+    this.auth = new AuthManager(this);
     this.bonds = new TreasuryBondManager(this, { deltaCbUrl });
     this.margin = new MarginManager(this);
     this.marketHours = new MarketHoursManager(this);
+    this.etfs = new EtfManager(this);
+    this.backups = new BackupManager(this, { backupDir });
   }
 
   close() {
@@ -280,9 +287,23 @@ export class ExchangeEngine {
     }
   }
 
+  reloadFromStore() {
+    this.books.clear();
+    this.marketStates.clear();
+    this._initOrLoadState();
+    if (this.auth) this.auth.ensureSystemAndDefaultCredentials();
+    if (this.bonds) this.bonds._ensureInitialPolicy();
+    return this.getOverview();
+  }
+
   resetSimulation() {
     this.store.resetAll();
     this._bootstrapFreshExchange();
+    if (this.auth) this.auth.ensureSystemAndDefaultCredentials();
+    if (this.bonds) {
+      this.bonds._ensureInitialPolicy();
+      this.bonds.recordMonetarySupplySnapshot(Date.now());
+    }
     const overview = this.getOverview();
     this._emit('reset', { timestamp: Date.now(), overview });
     return overview;
@@ -294,28 +315,119 @@ export class ExchangeEngine {
     return found ? { available: found.available, locked: found.locked } : { available: 0, locked: 0 };
   }
 
-  registerAccount({ id, displayName }) {
+  registerAccount({ id, displayName, password = null }) {
     const cleanId = String(id || '')
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '');
-    if (!cleanId || cleanId === 'market_maker') {
-      throw new Error('Account ID must contain alphanumeric characters and cannot be MARKET_MAKER');
+    if (!cleanId || cleanId === 'market_maker' || cleanId === 'etf_vault') {
+      throw new Error('Account ID must contain alphanumeric characters and cannot be a system account');
     }
     const existing = this.store.getAccount(cleanId);
     if (existing) {
       return this.getPortfolio(cleanId);
     }
-    const name = String(displayName || cleanId).trim();
-    this.store.upsertAccount({
+    this.auth.createAccount({
       id: cleanId,
-      displayName: name,
-      role: 'STUDENT',
-      initialDelta: this.fiat.gift,
-      createdAt: Date.now()
+      displayName: String(displayName || cleanId).trim(),
+      ...(password ? { password } : {})
     });
-    this.store.setBalance(cleanId, this.fiat.symbol, this.fiat.gift, 0);
     return this.getPortfolio(cleanId);
+  }
+
+  transferFunds({
+    fromAccountId,
+    toIdentifier,
+    amountDelta,
+    memo = '',
+    initiatedBy = null,
+    allowCentralReserve = false,
+    timestamp = Date.now()
+  }) {
+    const amt = roundToStep(Number(amountDelta), 0.01);
+    if (!Number.isFinite(amt) || amt < 0.01) {
+      throw new Error('Transfer amount must be at least Δ0.01');
+    }
+
+    const recipient = this.store.getAccountByIdentifier(toIdentifier);
+    if (!recipient || recipient.role === 'MARKET_MAKER' || recipient.role === 'SYSTEM') {
+      throw new Error(`Recipient "${toIdentifier}" not found (enter valid username or 6-digit account #)`);
+    }
+    if (recipient.id === fromAccountId) {
+      throw new Error('Cannot transfer funds to the same account');
+    }
+
+    const fiatSym = this.fiat.symbol;
+    const isCentralReserve = fromAccountId === 'CENTRAL_RESERVE';
+    let sender = null;
+
+    if (isCentralReserve) {
+      if (!allowCentralReserve) {
+        const err = new Error('Administrator privileges required for Central Reserve disbursements');
+        err.statusCode = 403;
+        throw err;
+      }
+    } else {
+      sender = this.store.getAccount(fromAccountId);
+      if (!sender || sender.role === 'MARKET_MAKER' || sender.role === 'SYSTEM') {
+        throw new Error(`Unknown sender account: ${fromAccountId}`);
+      }
+      const senderBal = this._getBalance(sender.id, fiatSym);
+      if (senderBal.available < amt - 1e-6) {
+        throw new Error(
+          `Insufficient ${fiatSym} balance: need ${fiatSym}${amt.toFixed(2)}, available ${fiatSym}${senderBal.available.toFixed(2)}`
+        );
+      }
+    }
+
+    this.store.db.exec('BEGIN IMMEDIATE;');
+    try {
+      if (!isCentralReserve) {
+        const senderBal = this._getBalance(sender.id, fiatSym);
+        this.store.setBalance(sender.id, fiatSym, roundToStep(senderBal.available - amt, 0.01), senderBal.locked);
+      }
+      const recipBal = this._getBalance(recipient.id, fiatSym);
+      this.store.setBalance(recipient.id, fiatSym, roundToStep(recipBal.available + amt, 0.01), recipBal.locked);
+      this.store.db.exec('COMMIT;');
+    } catch (err) {
+      this.store.db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    const transfer = this.store.insertP2PTransfer({
+      fromAccountId: isCentralReserve ? 'CENTRAL_RESERVE' : sender.id,
+      toAccountId: recipient.id,
+      fromAccountNumber: isCentralReserve ? '000999' : sender.accountNumber,
+      toAccountNumber: recipient.accountNumber,
+      amountDelta: amt,
+      memo: String(memo || '').slice(0, 140),
+      initiatedBy: initiatedBy || (isCentralReserve ? 'admin' : sender.id),
+      timestamp
+    });
+
+    const senderLabel = isCentralReserve
+      ? 'Central Reserve'
+      : `${sender.displayName} (#${sender.accountNumber || sender.id})`;
+    this.store.insertEvent({
+      eventType: 'TRANSFER',
+      symbol: fiatSym,
+      headline: `${senderLabel} transferred Δ${amt.toFixed(2)} to ${recipient.displayName} (#${recipient.accountNumber || recipient.id})`,
+      details: transfer,
+      timestamp
+    });
+
+    this._emit('transfer', { transfer, fromAccountId: transfer.fromAccountId, toAccountId: transfer.toAccountId });
+
+    return {
+      ok: true,
+      transfer,
+      senderPortfolio: !isCentralReserve ? this.getPortfolio(sender.id) : null,
+      recipient: {
+        id: recipient.id,
+        displayName: recipient.displayName,
+        accountNumber: recipient.accountNumber
+      }
+    };
   }
 
   getAccounts() {
@@ -1293,7 +1405,7 @@ export class ExchangeEngine {
 
     return {
       symbol: '0XAI',
-      name: '0xExchange AI Composite Index Fund',
+      name: 'AIX Composite Index Fund',
       baseValue: 1000.0,
       indexValue,
       openValue,
@@ -1306,70 +1418,17 @@ export class ExchangeEngine {
   }
 
   buyIndexFund({ accountId = 'alice', amountDelta, timestamp = Date.now() }) {
-    const account = this.store.getAccount(accountId);
-    if (!account) throw new Error(`Unknown account: ${accountId}`);
-    const spend = roundToStep(Number(amountDelta), 0.01);
-    if (!Number.isFinite(spend) || spend < 10) {
-      throw new Error('Minimum 0XAI Index Fund investment is Δ10.00');
+    if (this.etfs) {
+      return this.etfs.buyEtf({ accountId, etfSymbol: '0XAI', amountDelta, timestamp });
     }
-
-    const fiatSym = this.fiat.symbol;
-    const cashBal = this._getBalance(accountId, fiatSym);
-    if (cashBal.available < spend - 1e-6) {
-      throw new Error(`Insufficient ${fiatSym} balance: need ${fiatSym}${spend.toFixed(2)}, available ${fiatSym}${cashBal.available.toFixed(2)}`);
-    }
-
-    const idx = this.getAiExchangeIndex();
-    const shares = roundToStep(spend / idx.indexValue, 0.0001);
-    if (shares <= 0) throw new Error('Investment amount too small for 0XAI unit precision');
-
-    this.store.setBalance(accountId, fiatSym, roundToStep(cashBal.available - spend, 0.01), cashBal.locked);
-    const curIdxBal = this._getBalance(accountId, '0XAI');
-    this.store.setBalance(accountId, '0XAI', roundToStep(curIdxBal.available + shares, 0.0001), curIdxBal.locked);
-
-    this.store.insertEvent({
-      eventType: 'INDEX_FUND',
-      symbol: '0XAI',
-      headline: `${account.displayName} invested Δ${spend.toFixed(2)} in 0XAI Index Fund (${shares} units @ Δ${idx.indexValue.toFixed(2)})`,
-      details: { accountId, spend, shares, indexValue: idx.indexValue },
-      timestamp
-    });
-
-    const portfolio = this.getPortfolio(accountId);
-    this._emit('index', { action: 'BUY', accountId, index: idx, shares, spend });
-    return { ok: true, shares, amountDelta: spend, index: idx, portfolio };
+    throw new Error('ETF engine unavailable');
   }
 
   sellIndexFund({ accountId = 'alice', shares, timestamp = Date.now() }) {
-    const account = this.store.getAccount(accountId);
-    if (!account) throw new Error(`Unknown account: ${accountId}`);
-    const qty = roundToStep(Number(shares), 0.0001);
-    if (!Number.isFinite(qty) || qty <= 0) throw new Error('Shares to redeem must be greater than 0');
-
-    const curIdxBal = this._getBalance(accountId, '0XAI');
-    if (curIdxBal.available < qty - 1e-6) {
-      throw new Error(`Insufficient 0XAI units: need ${qty}, available ${curIdxBal.available}`);
+    if (this.etfs) {
+      return this.etfs.sellEtf({ accountId, etfSymbol: '0XAI', shares, timestamp });
     }
-
-    const idx = this.getAiExchangeIndex();
-    const proceeds = roundToStep(qty * idx.indexValue, 0.01);
-    const fiatSym = this.fiat.symbol;
-    const cashBal = this._getBalance(accountId, fiatSym);
-
-    this.store.setBalance(accountId, '0XAI', Math.max(0, roundToStep(curIdxBal.available - qty, 0.0001)), curIdxBal.locked);
-    this.store.setBalance(accountId, fiatSym, roundToStep(cashBal.available + proceeds, 0.01), cashBal.locked);
-
-    this.store.insertEvent({
-      eventType: 'INDEX_FUND',
-      symbol: '0XAI',
-      headline: `${account.displayName} redeemed ${qty} 0XAI Index Fund units for Δ${proceeds.toFixed(2)}`,
-      details: { accountId, qty, proceeds, indexValue: idx.indexValue },
-      timestamp
-    });
-
-    const portfolio = this.getPortfolio(accountId);
-    this._emit('index', { action: 'SELL', accountId, index: idx, shares: qty, proceeds });
-    return { ok: true, shares: qty, proceedsDelta: proceeds, index: idx, portfolio };
+    throw new Error('ETF engine unavailable');
   }
 
   getOverview(scheduler = null) {
@@ -1421,7 +1480,23 @@ export class ExchangeEngine {
     };
   }
 
-  getAssetDossier(symbol, scheduler = null) {
+  _sanitizeEdges(edges, includeWeights = false) {
+    return (edges || []).map((e) => {
+      const base = {
+        from: e.from,
+        to: e.to,
+        direction: e.weight >= 0 ? 'positive' : 'negative',
+        relationship: e.relationship,
+        rationale: e.rationale
+      };
+      if (includeWeights) {
+        base.weight = e.weight;
+      }
+      return base;
+    });
+  }
+
+  getAssetDossier(symbol, scheduler = null, { includeWeights = false } = {}) {
     const clean = this.normalizeTicker(symbol);
     if (!clean) throw new Error(`Unknown symbol: ${symbol}`);
     const asset = this.assets.get(clean);
@@ -1453,12 +1528,12 @@ export class ExchangeEngine {
       recentTrades: this.store.getRecentTrades(clean, 30),
       candles15m: this.store.getCandles(clean, '15m', null),
       candles1m: this.store.getCandles(clean, '1m', null),
-      outgoingConnections: this.outgoingEdges.get(clean) || [],
-      incomingConnections: this.incomingEdges.get(clean) || []
+      outgoingConnections: this._sanitizeEdges(this.outgoingEdges.get(clean), includeWeights),
+      incomingConnections: this._sanitizeEdges(this.incomingEdges.get(clean), includeWeights)
     };
   }
 
-  getInterconnectionsGraph() {
+  getInterconnectionsGraph({ includeWeights = false } = {}) {
     const nodes = this.catalog.assets.map((a) => {
       const st = this.marketStates.get(a.symbol);
       const changePct = st.openPrice > 0 ? ((st.currentPrice - st.openPrice) / st.openPrice) * 100 : 0;
@@ -1474,7 +1549,7 @@ export class ExchangeEngine {
     });
     return {
       nodes,
-      edges: this.interconnections.edges
+      edges: this._sanitizeEdges(this.interconnections.edges, includeWeights)
     };
   }
 
@@ -1490,6 +1565,7 @@ export class ExchangeEngine {
 
     for (const bal of rawBalances) {
       if (bal.currency === this.fiat.symbol) continue;
+      if (this.etfs && this.etfs.isEtfSymbol(bal.currency)) continue;
       const totalQty = roundToStep(bal.available + bal.locked, 0.0001);
       if (totalQty <= 0) continue;
       const asset = this.assets.get(bal.currency);
@@ -1511,9 +1587,16 @@ export class ExchangeEngine {
 
     const totalCashDelta = roundToStep(dltBal.available + dltBal.locked, 0.01);
     const aiIndex = this.getAiExchangeIndex();
+    const etfHoldings = this.etfs ? this.etfs.getAllEtfs(accountId) : [];
+    const compositeEtf = etfHoldings.find((e) => e.symbol === '0XAI');
     const idxBal = rawBalances.find((b) => b.currency === '0XAI') ?? { available: 0, locked: 0 };
     const indexFundShares = roundToStep(idxBal.available + idxBal.locked, 0.0001);
-    const indexFundValueDelta = roundToStep(indexFundShares * aiIndex.indexValue, 0.01);
+    const indexFundValueDelta = compositeEtf
+      ? compositeEtf.userValueDelta
+      : roundToStep(indexFundShares * aiIndex.indexValue, 0.01);
+    const etfsValueDelta = etfHoldings.length > 0
+      ? roundToStep(etfHoldings.reduce((sum, e) => sum + e.userValueDelta, 0), 0.01)
+      : indexFundValueDelta;
 
     const bondPort = this.bonds ? this.bonds.getPortfolioBonds(accountId) : {
       bonds: [],
@@ -1530,7 +1613,7 @@ export class ExchangeEngine {
       borrowRates: { inflationCpi: 3.4, policyRate: 4.25, longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 }
     };
     const netAssetValueDelta = roundToStep(
-      totalCashDelta + holdingsValueDelta + indexFundValueDelta + bondPort.bondsValueDelta + marginPort.marginEquityDelta,
+      totalCashDelta + holdingsValueDelta + etfsValueDelta + bondPort.bondsValueDelta + marginPort.marginEquityDelta,
       0.01
     );
     const pnlDelta = roundToStep(netAssetValueDelta - account.initialDelta, 0.01);
@@ -1538,6 +1621,7 @@ export class ExchangeEngine {
 
     return {
       account,
+      accountNumber: account.accountNumber || null,
       cashDelta: {
         available: roundToStep(dltBal.available, 0.01),
         locked: roundToStep(dltBal.locked, 0.01),
@@ -1553,6 +1637,8 @@ export class ExchangeEngine {
         marketValueDelta: indexFundValueDelta
       },
       indexFundValueDelta,
+      etfHoldings,
+      etfsValueDelta,
       bonds: bondPort.bonds,
       bondsPrincipalDelta: bondPort.bondsPrincipalDelta,
       bondsAccruedInterestDelta: bondPort.bondsAccruedInterestDelta,
@@ -1570,7 +1656,8 @@ export class ExchangeEngine {
         (o) => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED'
       ),
       queuedBackOrders: this.store.getRecentAfterHoursOrders(50, accountId),
-      recentTrades: this.store.getTradesByOwner(accountId, null, 50)
+      recentTrades: this.store.getTradesByOwner(accountId, null, 50),
+      recentTransfers: this.store.getP2PTransfersForAccount(accountId, 25)
     };
   }
 
@@ -1583,10 +1670,20 @@ export class ExchangeEngine {
       balByAcct.get(row.accountId).push(row);
     }
 
+    const etfNavBySym = new Map();
+    if (this.etfs) {
+      for (const e of this.etfs.getAllEtfs()) {
+        etfNavBySym.set(e.symbol, e.nav);
+      }
+    } else {
+      etfNavBySym.set('0XAI', this.getAiExchangeIndex().indexValue);
+    }
+
     const rows = accounts.map((acct) => {
       const bals = balByAcct.get(acct.id) || [];
       let cash = 0;
       let holdingsVal = 0;
+      let etfVal = 0;
       let topHolding = null;
       let topVal = 0;
 
@@ -1594,6 +1691,8 @@ export class ExchangeEngine {
         const qty = b.available + b.locked;
         if (b.currency === this.fiat.symbol) {
           cash += qty;
+        } else if (etfNavBySym.has(b.currency) && qty > 0) {
+          etfVal += qty * etfNavBySym.get(b.currency);
         } else if (qty > 0) {
           const st = this.marketStates.get(b.currency);
           if (st) {
@@ -1607,21 +1706,20 @@ export class ExchangeEngine {
         }
       }
 
-      const aiIdxVal = this.getAiExchangeIndex().indexValue;
-      const idxBalRow = bals.find((b) => b.currency === '0XAI');
-      const idxVal = idxBalRow ? (idxBalRow.available + idxBalRow.locked) * aiIdxVal : 0;
       const bondPort = this.bonds ? this.bonds.getPortfolioBonds(acct.id) : { bondsValueDelta: 0 };
       const marginPort = this.margin ? this.margin.getPortfolioMargin(acct.id) : { marginEquityDelta: 0 };
-      const nav = roundToStep(cash + holdingsVal + idxVal + bondPort.bondsValueDelta + marginPort.marginEquityDelta, 0.01);
+      const nav = roundToStep(cash + holdingsVal + etfVal + bondPort.bondsValueDelta + marginPort.marginEquityDelta, 0.01);
       const pnl = roundToStep(nav - acct.initialDelta, 0.01);
       const pnlPct = acct.initialDelta > 0 ? Number(((pnl / acct.initialDelta) * 100).toFixed(2)) : 0;
       const tradesCount = this.store.getTradesByOwner(acct.id, null, 500).length;
 
       return {
         id: acct.id,
+        accountNumber: acct.accountNumber || null,
         displayName: acct.displayName,
         cashDelta: roundToStep(cash, 0.01),
         holdingsValueDelta: roundToStep(holdingsVal, 0.01),
+        etfsValueDelta: roundToStep(etfVal, 0.01),
         bondsValueDelta: bondPort.bondsValueDelta,
         netAssetValueDelta: nav,
         pnlDelta: pnl,

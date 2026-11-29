@@ -2,30 +2,30 @@ import { clamp, roundToStep } from './precision.mjs';
 
 const BOND_SERIES_CONFIG = [
   {
-    seriesCode: 'DTB-3M',
-    seriesName: '3-Month Delta T-Bill',
+    seriesCode: 'TB-3M',
+    seriesName: '3-Month Treasury Bill',
     tenorLabel: '3M',
     tenorYears: 0.25,
     maturityMs: 5 * 60_000,
     durationYears: 0.25,
     curveKey: '3M',
     minPrincipalDelta: 100,
-    description: 'Ultra-short liquidity bill tracking the Central Bank of Delta overnight policy rate (+5 bps).'
+    description: 'Ultra-short liquidity bill tracking the Central Bank overnight policy rate (+5 bps).'
   },
   {
-    seriesCode: 'DTB-1Y',
-    seriesName: '1-Year Delta T-Note',
+    seriesCode: 'TB-1Y',
+    seriesName: '1-Year Treasury Note',
     tenorLabel: '1Y',
     tenorYears: 1.0,
     maturityMs: 10 * 60_000,
     durationYears: 0.95,
     curveKey: '1Y',
     minPrincipalDelta: 100,
-    description: 'Short-term sovereign note priced off the 3M–2Y Delta money-market curve.'
+    description: 'Short-term sovereign note priced off the 3M–2Y money-market curve.'
   },
   {
-    seriesCode: 'DTB-2Y',
-    seriesName: '2-Year Delta T-Note',
+    seriesCode: 'TB-2Y',
+    seriesName: '2-Year Treasury Note',
     tenorLabel: '2Y',
     tenorYears: 2.0,
     maturityMs: 15 * 60_000,
@@ -35,8 +35,8 @@ const BOND_SERIES_CONFIG = [
     description: 'Policy-sensitive 2-Year benchmark note reflecting MPC rate expectations and guidance credibility.'
   },
   {
-    seriesCode: 'DTB-5Y',
-    seriesName: '5-Year Delta T-Bond',
+    seriesCode: 'TB-5Y',
+    seriesName: '5-Year Treasury Bond',
     tenorLabel: '5Y',
     tenorYears: 5.0,
     maturityMs: 25 * 60_000,
@@ -46,8 +46,8 @@ const BOND_SERIES_CONFIG = [
     description: 'Intermediate sovereign bond balancing policy rates against medium-term inflation expectations.'
   },
   {
-    seriesCode: 'DTB-10Y',
-    seriesName: '10-Year Delta Benchmark Bond',
+    seriesCode: 'TB-10Y',
+    seriesName: '10-Year Benchmark Treasury Bond',
     tenorLabel: '10Y',
     tenorYears: 10.0,
     maturityMs: 40 * 60_000,
@@ -57,6 +57,11 @@ const BOND_SERIES_CONFIG = [
     description: 'Flagship long-duration sovereign bond sensitive to term premia, QT/QE, and long-run growth.'
   }
 ];
+
+function normalizeSeriesCode(code) {
+  const clean = String(code || '').trim().toUpperCase();
+  return clean.startsWith('DTB-') ? `TB-${clean.slice(4)}` : clean;
+}
 
 function computeCurveFromRate(policyRate, y2y = null, y10y = null) {
   const r = Number(policyRate ?? 4.25);
@@ -223,10 +228,16 @@ export class TreasuryBondManager {
       equityPulsePct = 1.45;
     }
 
+    const aiIdx = this.exchange.getAiExchangeIndex();
+    const idxDevPct = Number(aiIdx?.changeFromBasePct || 0);
+    // Bake 0XAI Composite Index wealth-effect feedback into macro drift
+    const idxCpiFeedback = clamp(idxDevPct * 0.015, -0.35, 0.35);
+    const idxGdpFeedback = clamp(idxDevPct * 0.02, -0.45, 0.45);
+
     const nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 14.0);
     const actualDeltaBps = Math.round((nextPolicyRate - prev.policyRate) * 100);
-    const nextInflation = clamp(Number((prev.inflationCpi + inflationShift).toFixed(2)), 0.40, 12.0);
-    const nextGdp = clamp(Number((prev.gdpGrowth + gdpShift).toFixed(2)), -3.5, 7.5);
+    const nextInflation = clamp(Number((prev.inflationCpi + inflationShift + idxCpiFeedback).toFixed(2)), 0.40, 12.0);
+    const nextGdp = clamp(Number((prev.gdpGrowth + gdpShift + idxGdpFeedback).toFixed(2)), -3.5, 7.5);
     const nextUnemp = clamp(Number((prev.unemploymentRate + unempShift).toFixed(2)), 2.2, 11.5);
     const nextCred = clamp(Number((prev.marketCredibility + credShift).toFixed(1)), 35, 99);
     const nextFx = clamp(Number((prev.currencyIndex + fxShift).toFixed(1)), 75, 130);
@@ -471,10 +482,10 @@ export class TreasuryBondManager {
     const borrowRates = this.getBorrowRates(nextState);
 
     const headline = payload.statement
-      ? `Central Bank of Delta: ${payload.statement}`
+      ? `Central Bank: ${payload.statement}`
       : deltaBps !== 0
-        ? `Central Bank of Delta set policy rate to ${nextState.policyRate.toFixed(2)}% (${deltaBps >= 0 ? '+' : ''}${deltaBps} bps), CPI ${nextState.inflationCpi.toFixed(2)}%`
-        : `Central Bank of Delta macro update synced (Policy ${nextState.policyRate.toFixed(2)}%, CPI ${nextState.inflationCpi.toFixed(2)}%, 10Y ${nextCurve['10Y'].toFixed(2)}%)`;
+        ? `Central Bank set policy rate to ${nextState.policyRate.toFixed(2)}% (${deltaBps >= 0 ? '+' : ''}${deltaBps} bps), CPI ${nextState.inflationCpi.toFixed(2)}%`
+        : `Central Bank macro update synced (Policy ${nextState.policyRate.toFixed(2)}%, CPI ${nextState.inflationCpi.toFixed(2)}%, 10Y ${nextCurve['10Y'].toFixed(2)}%)`;
 
     const evt = this.store.insertEvent({
       eventType: 'CENTRAL_BANK',
@@ -531,10 +542,29 @@ export class TreasuryBondManager {
     }
 
     const fullPolicy = this.getPolicyState();
+    this.recordMonetarySupplySnapshot(Date.now());
     this.exchange._emit('central_bank', { policy: fullPolicy, event: evt, marketReactions });
     this.exchange._emit('bonds', { policyRate: fullPolicy.policyRate, offerings: fullPolicy.offerings });
 
     return { policy: fullPolicy, rateDeltaBps: deltaBps, inflationDelta, borrowRates, marketReactions };
+  }
+
+  recordMonetarySupplySnapshot(now = Date.now()) {
+    const ms = this.getMonetarySupplyMetrics(now);
+    const aiIdx = this.exchange.getAiExchangeIndex();
+    const policy = this._ensureInitialPolicy();
+    const id = this.store.insertMonetarySupplySnapshot({
+      timestamp: now,
+      estimatedTotalDeltaInCirculation: ms.estimatedTotalDeltaInCirculation,
+      userCirculatingDelta: ms.userCirculatingDelta,
+      marketMakerFloatDelta: ms.marketMakerFloatDelta,
+      totalDebtTransactedDelta: ms.totalDebtTransactedDelta,
+      activeEconomyDebtDelta: ms.activeEconomyDebtDelta,
+      aiIndexValue: aiIdx.indexValue,
+      policyRate: policy.policyRate,
+      inflationCpi: policy.inflationCpi
+    });
+    return { id, timestamp: now, ...ms, aiIndexValue: aiIdx.indexValue };
   }
 
   buyBond({ accountId = 'alice', seriesCode, principalDelta, timestamp = Date.now() }) {
@@ -542,11 +572,11 @@ export class TreasuryBondManager {
     if (!account) {
       throw new Error(`Unknown account: ${accountId}`);
     }
-    const cleanSeries = String(seriesCode || '').trim().toUpperCase();
+    const cleanSeries = normalizeSeriesCode(seriesCode);
     const offerings = this.getOfferings();
     const offering = offerings.find((o) => o.seriesCode === cleanSeries);
     if (!offering) {
-      throw new Error(`Unknown Delta Treasury Bond series: ${seriesCode}`);
+      throw new Error(`Unknown Treasury Bond series: ${seriesCode}`);
     }
 
     const principal = roundToStep(Number(principalDelta), 0.01);
@@ -568,7 +598,7 @@ export class TreasuryBondManager {
       cashBal.locked
     );
 
-    const bondId = `DTB-${timestamp}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    const bondId = `TB-${timestamp}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
     const bond = {
       bondId,
       accountId,
@@ -609,9 +639,10 @@ export class TreasuryBondManager {
     });
 
     const valued = this.valuateBond(bond, timestamp);
+    this.recordMonetarySupplySnapshot(timestamp);
     this.exchange._emit('bonds', { action: 'BUY', accountId, bond: valued });
 
-    // Non-blocking notification to Delta Central Bank
+    // Non-blocking notification to Central Bank
     this._notifyDeltaCbBondEvent('BOND_PURCHASE', { ...valued, displayName: account.displayName }).catch(() => {});
 
     return valued;
@@ -896,7 +927,7 @@ export class TreasuryBondManager {
       const res = await fetch(`${this.deltaCbUrl}/api/v1/policy/current`, {
         signal: controller.signal
       });
-      if (!res.ok) throw new Error(`DeltaCB returned HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`Central Bank returned HTTP ${res.status}`);
       const policy = await res.json();
       const applied = this.applyCentralBankUpdate(policy, { propagateToMarkets });
       return { ok: true, policy: applied.policy };

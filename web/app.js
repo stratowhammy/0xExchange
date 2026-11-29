@@ -1,9 +1,11 @@
-const UI_VERSION = '2026-11-28-hours1';
+const UI_VERSION = '2026-11-29-aix1';
 
 const state = {
   activeView: 'trade',
   activeSymbol: 'VRTX',
   activeAccountId: 'alice',
+  authToken: typeof localStorage !== 'undefined' ? localStorage.getItem('aix_session_token') || null : null,
+  currentUser: null,
   tradeMode: 'SPOT', // SPOT | MARGIN_LONG | SHORT
   marginLeverage: 2,
   orderSide: 'BUY',
@@ -18,19 +20,28 @@ const state = {
   overview: null,
   dossier: null,
   portfolio: null,
+  etfs: [],
   graph: null,
+  accountsList: [],
   scenarios: [],
   schedule: null,
   marketHours: null,
   backOrderRecent: [],
+  backups: [],
+  monetaryHistory: [],
   events: [],
   leaderboard: [],
   centralBank: null,
   bondOfferings: [],
-  selectedBondSeries: 'DTB-2Y',
+  selectedBondSeries: 'TB-2Y',
   cbUseNative: false,
-  mapFocusSymbol: 'NRG'
+  mapFocusSymbol: 'NRG',
+  tourIndex: 0
 };
+
+function isAdmin() {
+  return state.currentUser?.role === 'ADMIN';
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -92,29 +103,95 @@ function showToast(msg, type = 'info') {
 async function api(url, options = {}) {
   const headers = {
     'X-Account-Id': state.activeAccountId,
+    ...(state.authToken ? { 'X-Session-Token': state.authToken } : {}),
     ...(options.headers || {})
   };
   const res = await fetch(url, { ...options, headers });
   const data = await res.json();
   if (!res.ok) {
+    if (res.status === 401 && state.authToken && !url.includes('/api/sim/auth/')) {
+      setSessionAuth(null, null);
+      showLandingScreen();
+    }
     throw new Error(data.msg || data.error || `HTTP ${res.status}`);
   }
   return data;
+}
+
+function setSessionAuth(token, user) {
+  state.authToken = token || null;
+  state.currentUser = user || null;
+  if (typeof localStorage !== 'undefined') {
+    if (token) localStorage.setItem('aix_session_token', token);
+    else localStorage.removeItem('aix_session_token');
+  }
+  if (user && user.role !== 'ADMIN') {
+    state.activeAccountId = user.id;
+  }
+}
+
+function showLandingScreen() {
+  $('landing-screen')?.classList.remove('hidden');
+  $('app-shell')?.classList.add('hidden');
+  fetch('/api/sim/overview')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((ov) => {
+      if (ov?.aiIndex && $('landing-index-pill')) {
+        const sign = ov.aiIndex.changePct >= 0 ? '+' : '';
+        $('landing-index-pill').textContent = `0XAI Composite: ${fmtDelta(ov.aiIndex.indexValue, 2)} (${sign}${ov.aiIndex.changePct.toFixed(2)}%) · ${ov.markets.length} Markets`;
+      }
+    })
+    .catch(() => {});
+}
+
+function showAppShell() {
+  $('landing-screen')?.classList.add('hidden');
+  $('app-shell')?.classList.remove('hidden');
+  applyRoleUi();
+}
+
+function applyRoleUi() {
+  const admin = isAdmin();
+  $('nav-tab-admin')?.classList.toggle('hidden', !admin);
+  $('admin-account-switcher')?.classList.toggle('hidden', !admin);
+  $('student-account-badge')?.classList.toggle('hidden', admin);
+  $('cb-admin-actions')?.classList.toggle('hidden', !admin);
+  $('cb-admin-section')?.classList.toggle('hidden', !admin);
+  $('btn-bonds-sync')?.classList.toggle('hidden', !admin);
+  $('topbar-role-badge')?.classList.toggle('hidden', !admin);
+
+  if (state.currentUser) {
+    if ($('topbar-user-name')) $('topbar-user-name').textContent = state.currentUser.displayName || state.currentUser.id;
+    if ($('topbar-user-acctnum')) $('topbar-user-acctnum').textContent = `#${state.currentUser.accountNumber || '—'}`;
+  }
+
+  if (!admin && state.activeView === 'teacher') {
+    switchView('trade');
+  }
 }
 
 // ---- Data Loaders ----
 
 async function loadAccounts() {
   const accounts = await api('/api/sim/accounts');
-  const students = accounts.filter((a) => a.role === 'STUDENT');
+  state.accountsList = accounts;
+  const students = accounts.filter((a) => a.role === 'STUDENT' || a.role === 'ADMIN');
   const sel = $('account-select');
-  sel.innerHTML = students
-    .map((a) => `<option value="${a.id}">${a.displayName} (${a.id})</option>`)
-    .join('');
-  if (!students.some((s) => s.id === state.activeAccountId) && students.length > 0) {
-    state.activeAccountId = students[0].id;
+  if (sel) {
+    sel.innerHTML = students
+      .map((a) => `<option value="${a.id}">${a.displayName} (${a.id} · #${a.accountNumber || '—'})</option>`)
+      .join('');
+    if (!students.some((s) => s.id === state.activeAccountId) && students.length > 0) {
+      state.activeAccountId = students[0].id;
+    }
+    sel.value = state.activeAccountId;
   }
-  sel.value = state.activeAccountId;
+}
+
+async function loadEtfs() {
+  const data = await api('/api/sim/etfs');
+  state.etfs = data.etfs || [];
+  if (state.activeView === 'etfs') renderEtfsView();
 }
 
 async function loadOverview() {
@@ -195,17 +272,23 @@ async function loadLeaderboard() {
 }
 
 async function loadTeacherData() {
-  const [scenarios, schedule, marketHours] = await Promise.all([
+  if (!isAdmin()) return;
+  const [scenarios, schedule, marketHours, backupsRes, monHistRes] = await Promise.all([
     api('/api/sim/teacher/scenarios'),
     api('/api/sim/schedule'),
-    api('/api/sim/market-hours')
+    api('/api/sim/market-hours'),
+    api('/api/sim/admin/backups').catch(() => ({ backups: [] })),
+    api('/api/sim/admin/monetary-history?limit=180').catch(() => ({ history: [] }))
   ]);
   state.scenarios = scenarios;
   state.schedule = schedule;
   state.marketHours = marketHours;
   state.backOrderRecent = marketHours.recentOrders || [];
+  state.backups = backupsRes.backups || [];
+  state.monetaryHistory = monHistRes.history || [];
   renderMarketSessionUi();
   if (state.activeView === 'teacher') renderTeacherView();
+  if (state.activeView === 'central-bank') renderCentralBankView();
 }
 
 function renderMarketSessionUi() {
@@ -260,10 +343,10 @@ function renderTopBenchmarks() {
   const bar = $('topbar-benchmarks');
   const cbRateStr = state.centralBank ? `${Number(state.centralBank.policyRate).toFixed(2)}%` : '4.25%';
   const cbPill = `
-    <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Delta Central Bank Policy Rate (Click to view Treasury Bonds)">
+    <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Central Bank Policy Rate (Click to view Treasury Bonds)">
       <span class="bench-sym">CB Rate</span>
       <span class="mono" id="topbar-cb-rate">${cbRateStr}</span>
-      <span class="bench-tag">DELTA CB</span>
+      <span class="bench-tag">CENTRAL BANK</span>
     </div>
   `;
   const aiIdx = state.overview.aiIndex;
@@ -272,7 +355,7 @@ function renderTopBenchmarks() {
         const cls = aiIdx.changePct >= 0 ? 'up' : 'down';
         const sign = aiIdx.changePct >= 0 ? '+' : '';
         return `
-          <div class="bench-pill" id="topbar-index-pill" title="0XAI AI Exchange Composite Index Fund (Click to invest)">
+          <div class="bench-pill" id="topbar-index-pill" title="0XAI Composite Index ETF (Click to view ETFs)">
             <span class="bench-sym" style="color:#67e8f9;">0XAI</span>
             <span class="mono">${fmtDelta(aiIdx.indexValue, 2)}</span>
             <span class="${cls} mono">${fmtSignedDelta(aiIdx.changeDelta, 2)} (${sign}${aiIdx.changePct.toFixed(2)}%)</span>
@@ -300,7 +383,7 @@ function renderTopBenchmarks() {
     .join('');
   bar.innerHTML = cbPill + idxPill + pills;
   $('topbar-cb-pill')?.addEventListener('click', () => switchView('bonds'));
-  $('topbar-index-pill')?.addEventListener('click', () => switchView('central-bank'));
+  $('topbar-index-pill')?.addEventListener('click', () => switchView('etfs'));
   bar.querySelectorAll('[data-jump-symbol]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jumpSymbol, true));
   });
@@ -1278,19 +1361,21 @@ async function renderDossierDetail(symbol) {
     <div><strong>Driven By (Upstream Inputs):</strong></div>
     <div class="dep-pills">
       ${d.incomingConnections
-        .map(
-          (e) =>
-            `<span class="dep-pill ${e.weight >= 0 ? 'pos' : 'neg'}" data-jump-dossier="${e.from}" title="${e.rationale}">${e.from} (${e.weight >= 0 ? '+' : ''}${e.weight})</span>`
-        )
+        .map((e) => {
+          const isPos = e.direction ? e.direction === 'positive' : Number(e.weight ?? 1) >= 0;
+          const relLabel = (e.relationship || '').replace(/_/g, ' ');
+          return `<span class="dep-pill ${isPos ? 'pos' : 'neg'}" data-jump-dossier="${e.from}" title="${e.rationale}">${e.from} · ${relLabel}</span>`;
+        })
         .join('') || '<span class="small muted">None</span>'}
     </div>
     <div style="margin-top:10px;"><strong>Impacts (Downstream Spillovers):</strong></div>
     <div class="dep-pills">
       ${d.outgoingConnections
-        .map(
-          (e) =>
-            `<span class="dep-pill ${e.weight >= 0 ? 'pos' : 'neg'}" data-jump-dossier="${e.to}" title="${e.rationale}">${e.to} (${e.weight >= 0 ? '+' : ''}${e.weight})</span>`
-        )
+        .map((e) => {
+          const isPos = e.direction ? e.direction === 'positive' : Number(e.weight ?? 1) >= 0;
+          const relLabel = (e.relationship || '').replace(/_/g, ' ');
+          return `<span class="dep-pill ${isPos ? 'pos' : 'neg'}" data-jump-dossier="${e.to}" title="${e.rationale}">${e.to} · ${relLabel}</span>`;
+        })
         .join('') || '<span class="small muted">None</span>'}
     </div>
   `;
@@ -1341,16 +1426,17 @@ function renderInterconnectionMap() {
     );
   });
 
-  // Edges
+  // Edges (direction only — weights withheld for market realism)
   for (const edge of state.graph.edges) {
     const a = posBySym.get(edge.from);
     const b = posBySym.get(edge.to);
     if (!a || !b) continue;
     const isConnected = edge.from === focus || edge.to === focus;
-    const opacity = isConnected ? 0.92 : 0.14;
-    const stroke = edge.weight >= 0 ? '#16c784' : '#ea3943';
-    const dash = edge.weight < 0 ? 'stroke-dasharray="5,4"' : '';
-    const strokeWidth = isConnected ? Math.max(1.8, Math.abs(edge.weight) * 4) : 1;
+    const isPos = edge.direction ? edge.direction === 'positive' : Number(edge.weight ?? 1) >= 0;
+    const opacity = isConnected ? 0.9 : 0.14;
+    const stroke = isPos ? '#16c784' : '#ea3943';
+    const dash = !isPos ? 'stroke-dasharray="5,4"' : '';
+    const strokeWidth = isConnected ? 2.4 : 1;
     const dx = (b.x - a.x) * 0.45;
     const d = `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`;
     parts.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${strokeWidth}" ${dash} />`);
@@ -1396,17 +1482,16 @@ function renderInterconnectionMap() {
       <button class="btn btn-primary btn-sm" id="map-trade-focus">Trade ${focus}</button>
     </div>
     <p class="small muted">${node?.sector || ''} · Current: ${node ? fmtDelta(node.currentPrice, 2) : 'Δ—'}</p>
-    <h4>If ${focus} Moves +4.0%, Predicted 1st-Hop Ripples:</h4>
+    <h4>Downstream Connections from ${focus}:</h4>
     <table>
-      <thead><tr><th>Target</th><th>Weight</th><th>Predicted</th><th>Mechanism</th></tr></thead>
+      <thead><tr><th>Target</th><th>Relationship</th><th>Mechanism</th></tr></thead>
       <tbody>
         ${outgoing
           .map((e) => {
-            const pred = (4 * e.weight).toFixed(2);
+            const isPos = e.direction ? e.direction === 'positive' : Number(e.weight ?? 1) >= 0;
             return `<tr>
               <td><strong data-map-jump="${e.to}" style="cursor:pointer;color:#93c5fd;">${e.to}</strong></td>
-              <td class="mono">${e.weight >= 0 ? '+' : ''}${e.weight}</td>
-              <td class="mono ${Number(pred) >= 0 ? 'up' : 'down'}">${Number(pred) >= 0 ? '+' : ''}${pred}%</td>
+              <td><span class="badge ${isPos ? 'up' : 'down'}">${isPos ? 'Positive' : 'Inverse'}</span></td>
               <td class="small">${e.rationale}</td>
             </tr>`;
           })
@@ -1415,16 +1500,17 @@ function renderInterconnectionMap() {
     </table>
     <h4 style="margin-top:12px;">Upstream Drivers Affecting ${focus}:</h4>
     <table>
-      <thead><tr><th>Source</th><th>Weight</th><th>Mechanism</th></tr></thead>
+      <thead><tr><th>Source</th><th>Relationship</th><th>Mechanism</th></tr></thead>
       <tbody>
         ${incoming
-          .map(
-            (e) => `<tr>
+          .map((e) => {
+            const isPos = e.direction ? e.direction === 'positive' : Number(e.weight ?? 1) >= 0;
+            return `<tr>
               <td><strong data-map-jump="${e.from}" style="cursor:pointer;color:#93c5fd;">${e.from}</strong></td>
-              <td class="mono">${e.weight >= 0 ? '+' : ''}${e.weight}</td>
+              <td><span class="badge ${isPos ? 'up' : 'down'}">${isPos ? 'Positive' : 'Inverse'}</span></td>
               <td class="small">${e.rationale}</td>
-            </tr>`
-          )
+            </tr>`;
+          })
           .join('')}
       </tbody>
     </table>
@@ -1440,12 +1526,135 @@ function renderInterconnectionMap() {
   });
 }
 
-// ---- Portfolio & Leaderboard View ----
+function renderEtfsView() {
+  const grid = $('etfs-grid');
+  if (!grid) return;
+  if ($('etf-cash-avail') && state.portfolio) {
+    $('etf-cash-avail').textContent = `Available Cash: ${fmtDelta(state.portfolio.cashDelta.available, 2)}`;
+  }
+  const etfs = state.etfs || [];
+  if (etfs.length === 0) {
+    grid.innerHTML = '<div class="muted">Loading collateralized ETF suite...</div>';
+    return;
+  }
+
+  grid.innerHTML = etfs
+    .map((e) => {
+      const cls = e.changePct >= 0 ? 'up' : 'down';
+      const sign = e.changePct >= 0 ? '+' : '';
+      return `
+        <div class="etf-card">
+          <div class="etf-card-top">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h3 style="margin:0;">${e.symbol}</h3>
+                <span class="badge badge-band">${e.category}</span>
+                <span class="badge up" title="Collateralized 1:1 with vaulted underlying shares">${e.collateralRatioPct}% Vaulted</span>
+              </div>
+              <div style="font-weight:600;margin-top:2px;">${e.name}</div>
+            </div>
+            <div style="text-align:right;">
+              <div class="mono" style="font-size:18px;font-weight:700;">${fmtDelta(e.nav, 2)}</div>
+              <div class="mono small ${cls}">${fmtSignedDelta(e.changeDelta, 2)} (${sign}${e.changePct.toFixed(2)}%)</div>
+            </div>
+          </div>
+
+          <p class="small muted" style="margin:0;">${e.description}</p>
+
+          <div class="small muted mono">
+            My Position: <strong>${Number(e.userShares || 0).toFixed(4)} units (${fmtDelta(e.userValueDelta || 0, 2)})</strong> · Vault Reserve: ${fmtDelta(e.totalVaultValueDelta || 0, 2)}
+          </div>
+
+          <div class="etf-components-wrap">
+            <table>
+              <thead><tr><th>Constituent</th><th>Price</th><th>Wt %</th><th>Vaulted Qty</th></tr></thead>
+              <tbody>
+                ${(e.constituents || [])
+                  .map(
+                    (c) => `<tr>
+                      <td><strong>${c.symbol}</strong></td>
+                      <td class="mono">${fmtDelta(c.currentPrice, 2)}</td>
+                      <td class="mono">${c.weightPct.toFixed(1)}%</td>
+                      <td class="mono muted">${Number(c.vaultedQuantity || 0).toFixed(4)}</td>
+                    </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="inline-form" style="margin-top:auto;">
+            <input type="number" class="etf-buy-input" data-etf-input="${e.symbol}" min="10" step="100" value="2500" style="width:110px;" />
+            <button type="button" class="btn btn-buy btn-sm" data-buy-etf="${e.symbol}">Buy ${e.symbol}</button>
+            <button type="button" class="btn btn-sell btn-sm" data-sell-etf="${e.symbol}" data-user-shares="${e.userShares || 0}" ${(e.userShares || 0) <= 0 ? 'disabled' : ''}>Redeem All</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  grid.querySelectorAll('[data-buy-etf]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sym = btn.dataset.buyEtf;
+      const input = grid.querySelector(`[data-etf-input="${sym}"]`);
+      const amountDelta = Number(input?.value || 0);
+      try {
+        btn.disabled = true;
+        const res = await api('/api/sim/etfs/buy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ etfSymbol: sym, amountDelta })
+        });
+        if (res.queued) {
+          showToast(res.message, 'info');
+        } else {
+          showToast(`Invested ${fmtDelta(res.amountDelta, 2)} in ${sym} (${res.shares} shares @ ${fmtDelta(res.nav, 2)})`, 'success');
+        }
+        await Promise.all([loadEtfs(), loadPortfolio(), loadOverview(), loadEvents()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  grid.querySelectorAll('[data-sell-etf]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sym = btn.dataset.sellEtf;
+      const shares = Number(btn.dataset.userShares || 0);
+      if (shares <= 0) return;
+      try {
+        btn.disabled = true;
+        const res = await api('/api/sim/etfs/sell', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ etfSymbol: sym, shares })
+        });
+        if (res.queued) {
+          showToast(res.message, 'info');
+        } else {
+          showToast(`Redeemed ${res.shares} ${sym} shares for ${fmtDelta(res.proceedsDelta, 2)}`, 'success');
+        }
+        await Promise.all([loadEtfs(), loadPortfolio(), loadOverview(), loadEvents()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+// ---- Portfolio, P2P Transfers & Leaderboard View ----
 
 function renderPortfolioView() {
   if (!state.portfolio) return;
   const p = state.portfolio;
   $('port-student-name').textContent = `${p.account.displayName} (${p.account.id})`;
+  if ($('port-account-number')) {
+    $('port-account-number').textContent = p.accountNumber || p.account?.accountNumber || '—';
+  }
   const pnlSign = p.pnlDelta >= 0 ? '+' : '';
   const badge = $('port-pnl-badge');
   badge.textContent = `${pnlSign}${p.pnlPct.toFixed(2)}%`;
@@ -1461,14 +1670,36 @@ function renderPortfolioView() {
       <div class="stat-value">${fmtDelta(p.cashDelta.available, 2)} / ${fmtDelta(p.cashDelta.locked, 2)}</div>
     </div>
     <div class="kpi-card">
-      <div class="stat-label">Equities / Margin / Bonds</div>
-      <div class="stat-value">${fmtDelta(p.holdingsValueDelta, 2)} / ${fmtDelta(p.marginEquityDelta || 0, 2)} / ${fmtDelta(p.bondsValueDelta || 0, 2)}</div>
+      <div class="stat-label">Stocks / ETFs / Bonds</div>
+      <div class="stat-value">${fmtDelta(p.holdingsValueDelta, 2)} / ${fmtDelta(p.etfsValueDelta || 0, 2)} / ${fmtDelta(p.bondsValueDelta || 0, 2)}</div>
     </div>
     <div class="kpi-card">
       <div class="stat-label">Total P&amp;L vs Δ100k</div>
       <div class="stat-value ${p.pnlDelta >= 0 ? 'up' : 'down'}">${fmtSignedDelta(p.pnlDelta, 2)}</div>
     </div>
   `;
+
+  const etfPositions = (p.etfHoldings || []).filter((e) => Number(e.userShares || 0) > 0);
+  const etfHoldingsHtml =
+    etfPositions.length > 0
+      ? `<h4 class="section-subhead" style="margin-top:14px;">Collateralized ETF Holdings</h4>
+         <table>
+           <thead><tr><th>ETF</th><th>Name</th><th>Shares</th><th>NAV</th><th>Value</th></tr></thead>
+           <tbody>
+             ${etfPositions
+               .map(
+                 (e) => `<tr>
+                   <td><strong>${e.symbol}</strong></td>
+                   <td>${e.name}</td>
+                   <td class="mono">${Number(e.userShares).toFixed(4)}</td>
+                   <td class="mono">${fmtDelta(e.nav, 2)}</td>
+                   <td class="mono"><strong>${fmtDelta(e.userValueDelta, 2)}</strong></td>
+                 </tr>`
+               )
+               .join('')}
+           </tbody>
+         </table>`
+      : '';
 
   const openMargins = p.openMarginPositions || [];
   const marginHoldingsHtml =
@@ -1498,7 +1729,7 @@ function renderPortfolioView() {
 
   const bondHoldingsHtml =
     (p.bonds || []).filter((b) => b.status === 'ACTIVE').length > 0
-      ? `<h4 class="section-subhead" style="margin-top:14px;">Active Delta Treasury Bonds</h4>
+      ? `<h4 class="section-subhead" style="margin-top:14px;">Active Treasury Bonds</h4>
          <table>
            <thead><tr><th>Bond ID</th><th>Series</th><th>Principal</th><th>Coupon</th><th>Accrued</th><th>MTM Value</th></tr></thead>
            <tbody>
@@ -1538,8 +1769,40 @@ function renderPortfolioView() {
               .join('')}
           </tbody>
         </table>`) +
+    etfHoldingsHtml +
     marginHoldingsHtml +
     bondHoldingsHtml;
+
+  const p2pTable = $('p2p-history-table');
+  if (p2pTable) {
+    const txs = p.recentTransfers || [];
+    if (txs.length === 0) {
+      p2pTable.innerHTML = '<div class="small muted">No P2P Delta transfers recorded yet.</div>';
+    } else {
+      p2pTable.innerHTML = `
+        <table>
+          <thead><tr><th>Direction</th><th>Counterparty</th><th>Amount (Δ)</th><th>Memo</th><th>Time</th></tr></thead>
+          <tbody>
+            ${txs
+              .map((t) => {
+                const isSent = t.fromAccountId === p.account.id;
+                const peer = isSent
+                  ? `${t.toAccountId} (#${t.toAccountNumber || '—'})`
+                  : `${t.fromAccountId} (#${t.fromAccountNumber || '—'})`;
+                return `<tr>
+                  <td class="${isSent ? 'down' : 'up'}"><strong>${isSent ? 'SENT' : 'RECEIVED'}</strong></td>
+                  <td class="small">${peer}</td>
+                  <td class="mono ${isSent ? 'down' : 'up'}">${isSent ? '-' : '+'}${fmtDelta(t.amountDelta, 2)}</td>
+                  <td class="small muted">${t.memo || '—'}</td>
+                  <td class="mono small muted">${new Date(t.timestamp).toLocaleTimeString()}</td>
+                </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      `;
+    }
+  }
 
   $('port-holdings-table').querySelectorAll('[data-jump]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jump, true));
@@ -1585,9 +1848,102 @@ function renderPortfolioView() {
   `;
 }
 
-// ---- Teacher Control Panel ----
+function drawSupplyHistoryChart(canvasId, history) {
+  const canvas = $(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#0b0f17';
+  ctx.fillRect(0, 0, w, h);
+
+  const pts = Array.isArray(history) && history.length > 0 ? history : [];
+  if (pts.length === 0) {
+    ctx.fillStyle = '#8b95ad';
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillText('Recording initial Delta circulation telemetry...', 20, h / 2);
+    return;
+  }
+
+  const series = pts.length === 1 ? [pts[0], pts[0]] : pts;
+  const valsTotal = series.map((p) => Number(p.estimatedTotalDeltaInCirculation || 0));
+  const valsUser = series.map((p) => Number(p.userCirculatingDelta || 0));
+  const allVals = [...valsTotal, ...valsUser];
+  const minVal = Math.min(...allVals) * 0.96;
+  const maxVal = Math.max(...allVals, minVal + 1) * 1.03;
+
+  const padL = 78;
+  const padR = 20;
+  const padT = 24;
+  const padB = 30;
+  const plotW = Math.max(40, w - padL - padR);
+  const plotH = Math.max(40, h - padT - padB);
+
+  const xOf = (i) => padL + (i / Math.max(1, series.length - 1)) * plotW;
+  const yOf = (v) => padT + plotH - ((v - minVal) / Math.max(1, maxVal - minVal)) * plotH;
+
+  // Grid & Y labels
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#8b95ad';
+  ctx.font = '11px monospace';
+  for (let g = 0; g <= 4; g++) {
+    const val = minVal + ((maxVal - minVal) * g) / 4;
+    const y = yOf(val);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(`Δ${Math.round(val).toLocaleString()}`, 8, y + 4);
+  }
+
+  // User circulating cash line
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  series.forEach((p, idx) => {
+    const x = xOf(idx);
+    const y = yOf(Number(p.userCirculatingDelta || 0));
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Est. Total Δ in Circulation line
+  ctx.strokeStyle = '#16c784';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  series.forEach((p, idx) => {
+    const x = xOf(idx);
+    const y = yOf(Number(p.estimatedTotalDeltaInCirculation || 0));
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Legend & time bounds
+  ctx.fillStyle = '#16c784';
+  ctx.fillRect(padL, 8, 10, 3);
+  ctx.fillStyle = '#e6ebf5';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText(`Est. Total Circulating Δ (${fmtDelta(valsTotal[valsTotal.length - 1], 0)})`, padL + 16, 13);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(padL + 290, 8, 10, 3);
+  ctx.fillStyle = '#e6ebf5';
+  ctx.fillText(`User Cash (${fmtDelta(valsUser[valsUser.length - 1], 0)})`, padL + 306, 13);
+
+  ctx.fillStyle = '#8b95ad';
+  ctx.font = '10px monospace';
+  ctx.fillText(new Date(series[0].timestamp).toLocaleTimeString(), padL, h - 8);
+  ctx.fillText(new Date(series[series.length - 1].timestamp).toLocaleTimeString(), w - padR - 70, h - 8);
+}
+
+// ---- Admin Control Panel ----
 
 function renderTeacherView() {
+  if (!isAdmin()) return;
   $('scenarios-grid').innerHTML = state.scenarios
     .map(
       (s) => `
@@ -1755,6 +2111,94 @@ function renderTeacherView() {
       });
     });
   }
+
+  // Admin Monetary Supply Chart
+  drawSupplyHistoryChart('admin-supply-chart-canvas', state.monetaryHistory);
+
+  // Admin Database Backups & Rollback Table
+  const bWrap = $('backups-table-wrap');
+  if (bWrap) {
+    const bList = state.backups || [];
+    if (bList.length === 0) {
+      bWrap.innerHTML = '<div class="small muted">No database backups created yet (automatic hourly backups run continuously).</div>';
+    } else {
+      bWrap.innerHTML = `
+        <table>
+          <thead><tr><th>Timestamp</th><th>Reason</th><th>0XAI Index</th><th>Trades</th><th>Size</th><th>Rollback</th></tr></thead>
+          <tbody>
+            ${bList
+              .map(
+                (b) => `<tr>
+                  <td class="mono small">${new Date(b.createdAt).toLocaleString()}</td>
+                  <td><span class="badge">${b.reason}</span></td>
+                  <td class="mono">${b.aiIndexValue ? fmtDelta(b.aiIndexValue, 2) : '—'}</td>
+                  <td class="mono">${b.tradesCount ?? '—'}</td>
+                  <td class="mono small muted">${Math.round((b.sizeBytes || 0) / 1024)} KB</td>
+                  <td><button type="button" class="btn btn-danger btn-sm" data-restore-backup="${b.filename}">Rollback</button></td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      `;
+      bWrap.querySelectorAll('[data-restore-backup]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const fname = btn.dataset.restoreBackup;
+          try {
+            btn.disabled = true;
+            await api('/api/sim/admin/backups/restore', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename: fname })
+            });
+            showToast(`Rolled back exchange state to ${fname}!`, 'success');
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message, 'error');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+  }
+
+  // Admin Fund Transfer Dropdowns & Account Credentials Table
+  const accounts = (state.accountsList || []).filter((a) => a.role !== 'MARKET_MAKER' && a.role !== 'SYSTEM');
+  const fromSel = $('admin-transfer-from');
+  const toSel = $('admin-transfer-to');
+  if (fromSel && toSel) {
+    const prevFrom = fromSel.value;
+    const prevTo = toSel.value;
+    const optsHtml = accounts
+      .map((a) => `<option value="${a.id}">${a.displayName} (${a.id} · #${a.accountNumber || '—'})</option>`)
+      .join('');
+    fromSel.innerHTML = `<option value="CENTRAL_RESERVE">Central Reserve (Disbursement)</option>` + optsHtml;
+    toSel.innerHTML = optsHtml;
+    if (prevFrom) fromSel.value = prevFrom;
+    if (prevTo && accounts.some((a) => a.id === prevTo)) toSel.value = prevTo;
+  }
+
+  const acctTbl = $('admin-accounts-table');
+  if (acctTbl) {
+    acctTbl.innerHTML = `
+      <table>
+        <thead><tr><th>Username</th><th>Display Name</th><th>6-Digit Account #</th><th>Role</th></tr></thead>
+        <tbody>
+          ${accounts
+            .map(
+              (a) => `<tr>
+                <td class="mono"><strong>${a.id}</strong></td>
+                <td>${a.displayName}</td>
+                <td class="mono">#${a.accountNumber || '—'}</td>
+                <td><span class="badge">${a.role}</span></td>
+              </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>
+    `;
+  }
 }
 
 // ---- Treasury Bonds & Central Bank Views ----
@@ -1834,7 +2278,7 @@ function renderBondsView() {
   $('my-bonds-count').textContent = bonds.filter((b) => b.status === 'ACTIVE').length;
   $('my-bonds-table').innerHTML =
     bonds.length === 0
-      ? '<div class="muted" style="padding:14px;">No Delta Treasury Bonds purchased yet. Select a series above to invest.</div>'
+      ? '<div class="muted" style="padding:14px;">No Treasury Bonds purchased yet. Select a series above to invest.</div>'
       : `<table>
           <thead>
             <tr>
@@ -1928,8 +2372,9 @@ function resolveCompanionUrl(rawUrl, fallbackPort) {
 
 function renderCentralBankView() {
   const cb = state.centralBank;
+  const admin = isAdmin();
   const deltaCbUrl = resolveCompanionUrl(cb?.deltaCbUrl, 8090);
-  $('btn-cb-open-standalone').href = deltaCbUrl;
+  if ($('btn-cb-open-standalone')) $('btn-cb-open-standalone').href = deltaCbUrl;
 
   const supplyStrip = $('cb-supply-strip');
   if (supplyStrip && cb) {
@@ -1962,18 +2407,36 @@ function renderCentralBankView() {
     `;
   }
 
-  const idx = cb?.aiIndex || state.overview?.aiIndex;
-  if (idx && $('index-fund-live-quote')) {
-    const cls = idx.changePct >= 0 ? 'up' : 'down';
-    const sign = idx.changePct >= 0 ? '+' : '';
-    $('index-fund-live-quote').innerHTML = `${fmtDelta(idx.indexValue, 2)} <span class="${cls} small">${fmtSignedDelta(idx.changeDelta, 2)} (${sign}${idx.changePct.toFixed(2)}%)</span>`;
+  // Read-only Central Bank transparency metrics visible to all users
+  const transBody = $('cb-transparency-body');
+  if (transBody && cb) {
+    const yc = cb.yieldCurve || {};
+    const rates = cb.borrowRates || { longBorrowRatePct: 6.76, shortBorrowRatePct: 7.94 };
+    const cbEvents = (state.events || []).filter((e) => e.eventType === 'CENTRAL_BANK').slice(0, 5);
+    transBody.innerHTML = `
+      <div class="bonds-macro-strip">
+        <div class="kpi-card"><div class="stat-label">Benchmark Policy Rate</div><div class="stat-value" style="color:var(--amber)">${Number(cb.policyRate).toFixed(2)}%</div></div>
+        <div class="kpi-card"><div class="stat-label">Taylor Rule Benchmark</div><div class="stat-value">${Number(cb.taylorRule ?? 4.5).toFixed(2)}%</div></div>
+        <div class="kpi-card"><div class="stat-label">CPI Inflation</div><div class="stat-value">${Number(cb.inflationCpi ?? 3.4).toFixed(2)}%</div></div>
+        <div class="kpi-card"><div class="stat-label">Real GDP / Unemp</div><div class="stat-value">${Number(cb.gdpGrowth ?? 2.3).toFixed(2)}% / ${Number(cb.unemploymentRate ?? 4.1).toFixed(2)}%</div></div>
+        <div class="kpi-card"><div class="stat-label">2Y / 10Y Treasury</div><div class="stat-value">${Number(yc['2Y'] ?? 4.55).toFixed(2)}% / ${Number(yc['10Y'] ?? 4.4).toFixed(2)}%</div></div>
+        <div class="kpi-card"><div class="stat-label">Margin Borrow (Long / Short)</div><div class="stat-value">${Number(rates.longBorrowRatePct).toFixed(2)}% / ${Number(rates.shortBorrowRatePct).toFixed(2)}%</div></div>
+      </div>
+      <div style="margin-top:8px;">
+        <strong class="small">Recent Central Bank Statements:</strong>
+        ${cbEvents.length > 0
+          ? cbEvents.map((e) => `<div class="feed-item"><span class="badge">CENTRAL BANK</span><div class="small">${e.headline} <span class="muted">(${new Date(e.timestamp).toLocaleTimeString()})</span></div></div>`).join('')
+          : '<div class="small muted" style="margin-top:4px;">Policy rate steady at current target.</div>'}
+      </div>
+    `;
   }
-  const idxHold = state.portfolio?.indexFund;
-  if ($('index-fund-user-holding')) {
-    $('index-fund-user-holding').textContent = idxHold
-      ? `Holdings: ${Number(idxHold.shares || 0).toFixed(4)} units (${fmtDelta(idxHold.marketValueDelta || 0, 2)})`
-      : 'Holdings: 0 units (Δ0.00)';
+
+  // Stop here for normal users — remove all Central Bank panel controls & iframes
+  if (!admin) {
+    return;
   }
+
+  drawSupplyHistoryChart('cb-supply-chart-canvas', state.monetaryHistory);
 
   const iframePanel = $('cb-iframe-panel');
   const nativePanel = $('cb-native-panel');
@@ -2005,7 +2468,7 @@ function renderCentralBankView() {
     <div class="inline-form" style="margin-top:12px;">
       <input type="number" id="cb-native-target-rate" step="0.25" min="0" max="20" value="${Number(cb.policyRate).toFixed(2)}" />
       <input type="text" id="cb-native-statement" placeholder="Policy rationale..." style="min-width:260px;" />
-      <button type="button" class="btn btn-primary btn-sm" id="cb-native-enact">Set Delta Policy Rate &amp; Update Bonds</button>
+      <button type="button" class="btn btn-primary btn-sm" id="cb-native-enact">Set Policy Rate &amp; Update Bonds</button>
     </div>
   `;
 
@@ -2029,6 +2492,9 @@ function renderCentralBankView() {
 // ---- Actions & Event Listeners ----
 
 function switchView(viewName) {
+  if (viewName === 'teacher' && !isAdmin()) {
+    viewName = 'trade';
+  }
   state.activeView = viewName;
   document.querySelectorAll('.nav-tab').forEach((t) => {
     t.classList.toggle('active', t.dataset.view === viewName);
@@ -2042,11 +2508,14 @@ function switchView(viewName) {
     const c = $('tv-chart-container');
     if (tv.chart && c && c.clientWidth > 50) tv.chart.resize(c.clientWidth, c.clientHeight || 335);
   }
+  if (viewName === 'etfs') {
+    Promise.all([loadEtfs(), loadPortfolio()]);
+  }
   if (viewName === 'bonds') {
     Promise.all([loadCentralBankAndBonds(true), loadPortfolio()]);
   }
   if (viewName === 'central-bank') {
-    loadCentralBankAndBonds(true);
+    Promise.all([loadCentralBankAndBonds(true), isAdmin() ? loadTeacherData() : Promise.resolve()]);
   }
   if (viewName === 'dossiers') renderDossierCatalog(state.activeSymbol);
   if (viewName === 'interconnections') renderInterconnectionMap();
@@ -2071,7 +2540,9 @@ async function refreshAll() {
     loadOverview(),
     loadActiveAsset(),
     loadPortfolio(),
+    loadEtfs(),
     loadEvents(),
+    loadInterconnections(),
     loadLeaderboard(),
     loadTeacherData(),
     loadCentralBankAndBonds(false)
@@ -2151,6 +2622,12 @@ function connectSSE() {
   es.addEventListener('backorder_queue', async () => {
     await Promise.all([loadOverview(), loadPortfolio()]);
     if (state.activeView === 'teacher') await loadTeacherData();
+  });
+  es.addEventListener('index', async () => {
+    await Promise.all([loadEtfs(), loadOverview(), loadPortfolio()]);
+  });
+  es.addEventListener('transfer', async () => {
+    await Promise.all([loadPortfolio(), loadEvents()]);
   });
   es.addEventListener('reset', async () => {
     showToast('Exchange simulation reset to initial state.', 'info');
@@ -2411,18 +2888,19 @@ function bindEvents() {
     }
   });
 
-  // Student Modal
-  $('btn-new-student').addEventListener('click', () => $('student-modal').classList.remove('hidden'));
-  $('btn-close-modal').addEventListener('click', () => $('student-modal').classList.add('hidden'));
-  $('modal-student-form').addEventListener('submit', async (e) => {
+  // Student Modal (Admin provision)
+  $('btn-new-student')?.addEventListener('click', () => $('student-modal').classList.remove('hidden'));
+  $('btn-close-modal')?.addEventListener('click', () => $('student-modal').classList.add('hidden'));
+  $('modal-student-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const created = await api('/api/sim/accounts', {
+      const created = await api('/api/sim/admin/accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: $('modal-stu-id').value,
-          displayName: $('modal-stu-name').value
+          displayName: $('modal-stu-name').value,
+          password: $('modal-stu-password').value
         })
       });
       state.activeAccountId = created.account.id;
@@ -2430,9 +2908,183 @@ function bindEvents() {
       await loadPortfolio();
       $('student-modal').classList.add('hidden');
       $('modal-student-form').reset();
-      showToast(`Registered ${created.account.displayName} with Δ100,000.00!`, 'success');
+      showToast(`Provisioned ${created.account.displayName} (#${created.account.accountNumber}) with Δ100,000.00!`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  });
+
+  // Portfolio P2P Transfer (Normal & Admin users: typed username or 6-digit account #)
+  $('btn-copy-acct-num')?.addEventListener('click', () => {
+    const num = $('port-account-number')?.textContent || '';
+    if (num && num !== '—' && navigator.clipboard) {
+      navigator.clipboard.writeText(num).catch(() => {});
+      showToast(`Copied 6-digit account number #${num}`, 'info');
+    }
+  });
+
+  $('p2p-transfer-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/sim/transfers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toIdentifier: $('p2p-recipient-input').value.trim(),
+          amountDelta: Number($('p2p-amount-input').value),
+          memo: $('p2p-memo-input').value.trim()
+        })
+      });
+      $('p2p-transfer-form').reset();
+      showToast(
+        `Transferred ${fmtDelta(res.transfer.amountDelta, 2)} to ${res.recipient.displayName} (#${res.recipient.accountNumber})`,
+        'success'
+      );
+      await Promise.all([loadPortfolio(), loadLeaderboard(), loadEvents()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Admin Fund Transfer (Dropdown selector)
+  $('admin-transfer-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/sim/admin/transfers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromAccountId: $('admin-transfer-from').value,
+          toIdentifier: $('admin-transfer-to').value,
+          amountDelta: Number($('admin-transfer-amount').value),
+          memo: $('admin-transfer-memo').value.trim() || 'Admin Transfer'
+        })
+      });
+      $('admin-transfer-form').reset();
+      showToast(
+        `Admin transfer executed: ${fmtDelta(res.transfer.amountDelta, 2)} -> ${res.recipient.displayName} (#${res.recipient.accountNumber})`,
+        'success'
+      );
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Admin Database Backups
+  $('btn-backup-now')?.addEventListener('click', async () => {
+    try {
+      const res = await api('/api/sim/admin/backups', { method: 'POST', body: '{}' });
+      state.backups = res.backups || [];
+      renderTeacherView();
+      showToast(`Created backup ${res.backup.filename}`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // DeepSeek API Key Dialog (Admin)
+  const closeDeepSeekModal = () => $('deepseek-modal')?.classList.add('hidden');
+  $('btn-open-deepseek-modal')?.addEventListener('click', async () => {
+    $('deepseek-modal')?.classList.remove('hidden');
+    try {
+      const cfg = await api('/api/sim/admin/deepseek');
+      $('deepseek-model-select').value = cfg.model || 'deepseek-v4-pro';
+      $('deepseek-key-status').textContent = cfg.hasApiKey
+        ? `Active Key: ${cfg.maskedApiKey} · Model: ${cfg.model}`
+        : 'No DeepSeek API key configured yet.';
+      $('deepseek-key-input').value = '';
+    } catch (err) {
+      $('deepseek-key-status').textContent = `Unable to load current key status: ${err.message}`;
+    }
+  });
+  $('btn-close-deepseek-modal')?.addEventListener('click', closeDeepSeekModal);
+  $('btn-cancel-deepseek-modal')?.addEventListener('click', closeDeepSeekModal);
+  $('deepseek-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const apiKey = $('deepseek-key-input').value.trim();
+      const model = $('deepseek-model-select').value;
+      const res = await api('/api/sim/admin/deepseek', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, ...(apiKey ? { apiKey } : {}) })
+      });
+      closeDeepSeekModal();
+      showToast(
+        `Saved DeepSeek settings (Model: ${res.model}${res.syncedToNews ? ' · synced to 0xNews' : ''})`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Interactive Welcome Tour with SVG Arrows
+  $('btn-welcome-tour')?.addEventListener('click', () => startWelcomeTour(0));
+  $('btn-tour-close')?.addEventListener('click', closeWelcomeTour);
+  $('btn-tour-prev')?.addEventListener('click', () => {
+    if (state.tourIndex > 0) renderTourStep(state.tourIndex - 1);
+  });
+  $('btn-tour-next')?.addEventListener('click', () => {
+    if (state.tourIndex < WELCOME_TOUR_STEPS.length - 1) {
+      renderTourStep(state.tourIndex + 1);
+    } else {
+      closeWelcomeTour();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (!$('welcome-tour-overlay')?.classList.contains('hidden')) {
+      positionTourStep(state.tourIndex);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('welcome-tour-overlay')?.classList.contains('hidden')) {
+      closeWelcomeTour();
+    }
+  });
+
+  // Sign In & Logout handlers
+  $('landing-login-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('login-error');
+    errEl?.classList.add('hidden');
+    try {
+      const res = await fetch('/api/sim/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: $('login-username').value.trim(),
+          password: $('login-password').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setSessionAuth(data.token, data.account);
+      $('landing-login-form').reset();
+      showAppShell();
+      await bootstrapAuthenticatedSession();
+      showToast(`Signed in as ${data.account.displayName} (#${data.account.accountNumber})`, 'success');
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+  });
+
+  $('btn-logout')?.addEventListener('click', async () => {
+    try {
+      if (state.authToken) {
+        await fetch('/api/sim/auth/logout', {
+          method: 'POST',
+          headers: { 'X-Session-Token': state.authToken }
+        }).catch(() => {});
+      }
+    } finally {
+      setSessionAuth(null, null);
+      closeWelcomeTour();
+      showLandingScreen();
     }
   });
 
@@ -2560,21 +3212,23 @@ function bindEvents() {
     await refreshAll();
   });
 
-  $('teacher-add-student-form').addEventListener('submit', async (e) => {
+  $('teacher-add-student-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const created = await api('/api/sim/accounts', {
+      const created = await api('/api/sim/admin/accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: $('new-stu-id').value,
-          displayName: $('new-stu-name').value
+          displayName: $('new-stu-name').value,
+          password: $('new-stu-password').value
         })
       });
       await loadAccounts();
       await loadLeaderboard();
+      renderTeacherView();
       e.target.reset();
-      showToast(`Created ${created.account.displayName} (Δ100,000.00)`, 'success');
+      showToast(`Created ${created.account.displayName} (#${created.account.accountNumber}) with Δ100,000.00`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -2618,7 +3272,7 @@ function bindEvents() {
   $('btn-bonds-sync')?.addEventListener('click', async () => {
     await api('/api/sim/central-bank/sync', { method: 'POST', body: '{}' });
     await loadCentralBankAndBonds(false);
-    showToast('Synchronized Treasury Bond yields with Central Bank of Delta.', 'info');
+    showToast('Synchronized Treasury Bond yields with Central Bank.', 'info');
   });
   $('btn-bonds-fastforward')?.addEventListener('click', async () => {
     const res = await api('/api/sim/bonds/settle', {
@@ -2651,6 +3305,186 @@ setInterval(() => {
   }
 }, 1000);
 
+// ---- Welcome Guided Walkthrough (with SVG Arrows) ----
+
+const WELCOME_TOUR_STEPS = [
+  {
+    view: 'trade',
+    selector: '.watchlist-panel',
+    title: '1. Listed Securities Watchlist',
+    desc: 'Browse all 24 markets across AI Equities, Digital Currencies (OHM, ZTA), and Energy/Compute Commodities (NRG, CMP). Click any row to load its chart and live book.'
+  },
+  {
+    view: 'trade',
+    selector: '.chart-panel',
+    title: '2. Price Chart, SMAs & Bollinger Bands',
+    desc: 'Inspect 15m or 1m candlesticks, toggle SMA20/50/100/200 and individual Bollinger Bands (BB), zoom history, or click Export CSV to download OHLCV data for analysis.'
+  },
+  {
+    view: 'trade',
+    selector: '.orderbook-panel',
+    title: '3. Level 2 Order Book',
+    desc: 'View live resting Bids and Asks quoted in constant Delta (Δ). Orders crossing the best opposing price execute immediately against the book.'
+  },
+  {
+    view: 'trade',
+    selector: '.ticket-panel',
+    title: '4. Order Entry: Spot, Margin & Short',
+    desc: 'Trade Spot (Limit/Market), open 2x–5x Margin Long positions, or open 1x–5x Short Sales. Leveraged tickets display live CPI-linked borrow APY and estimated liquidation prices.'
+  },
+  {
+    view: 'trade',
+    selector: '.activity-panel',
+    title: '5. Trades, Positions & Order Management',
+    desc: 'Track real-time executions, close or cover open margin/short positions, cancel resting limit orders or after-hours queued orders, and read live wire announcements.'
+  },
+  {
+    view: 'trade',
+    selector: '[data-view="etfs"]',
+    title: '6. Collateralized Index & Sector ETFs',
+    desc: 'Invest in 0XAI (the 20-company marketwide Composite Index ETF) or 5 related-security cluster ETFs. Share NAV equals live underlying component costs backed 1:1 in the ETF vault.'
+  },
+  {
+    view: 'trade',
+    selector: '[data-view="bonds"]',
+    title: '7. Sovereign Treasury Bonds',
+    desc: 'Lock in yields across 3M–10Y Treasury maturities issued in Δ. Mark-to-market values react dynamically to Central Bank interest rate changes.'
+  },
+  {
+    view: 'trade',
+    selector: '[data-view="central-bank"]',
+    title: '8. Central Bank Transparency & Liquidity',
+    desc: 'Monitor real-time benchmark rates, inflation, GDP, margin borrow rates, estimated total Δ in circulation, economy debt, and the 0XAI Index.'
+  },
+  {
+    view: 'trade',
+    selector: '[data-view="interconnections"]',
+    title: '9. Sector Map & Company Profiles',
+    desc: 'Explore supply-chain relationships and qualitative positive/inverse linkages across companies alongside full financial profiles—without revealing hidden market edge.'
+  },
+  {
+    view: 'trade',
+    selector: '[data-view="portfolio"]',
+    title: '10. Portfolio, 6-Digit Account # & P2P Transfers',
+    desc: 'Check your Net Asset Value, holdings, and unique 6-digit clearing account number, and send instant Delta (Δ) transfers to peers by typing their username or 6-digit account #.'
+  }
+];
+
+function startWelcomeTour(idx = 0) {
+  state.tourIndex = idx;
+  $('welcome-tour-overlay')?.classList.remove('hidden');
+  renderTourStep(idx);
+}
+
+function closeWelcomeTour() {
+  $('welcome-tour-overlay')?.classList.add('hidden');
+}
+
+function renderTourStep(idx) {
+  state.tourIndex = Math.max(0, Math.min(WELCOME_TOUR_STEPS.length - 1, idx));
+  const step = WELCOME_TOUR_STEPS[state.tourIndex];
+  if (step.view && state.activeView !== step.view) {
+    switchView(step.view);
+  }
+  $('tour-step-counter').textContent = `Step ${state.tourIndex + 1} of ${WELCOME_TOUR_STEPS.length}`;
+  $('tour-title').textContent = step.title;
+  $('tour-desc').textContent = step.desc;
+  $('btn-tour-prev').disabled = state.tourIndex === 0;
+  $('btn-tour-next').textContent = state.tourIndex === WELCOME_TOUR_STEPS.length - 1 ? 'Finish Tour ✓' : 'Next →';
+  requestAnimationFrame(() => positionTourStep(state.tourIndex));
+}
+
+function positionTourStep(idx) {
+  const step = WELCOME_TOUR_STEPS[idx];
+  const target = document.querySelector(step.selector);
+  const hl = $('tour-highlight-box');
+  const card = $('tour-card');
+  const arrowPath = $('tour-arrow-path');
+  if (!target || !hl || !card || !arrowPath) return;
+
+  const r = target.getBoundingClientRect();
+  const pad = 6;
+  hl.style.left = `${Math.max(4, r.left - pad)}px`;
+  hl.style.top = `${Math.max(4, r.top - pad)}px`;
+  hl.style.width = `${Math.max(24, r.width + pad * 2)}px`;
+  hl.style.height = `${Math.max(24, r.height + pad * 2)}px`;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cardW = 340;
+  const cardH = card.offsetHeight || 190;
+
+  let cardX = r.right + 28;
+  let cardY = r.top + r.height / 2 - cardH / 2;
+  if (cardX + cardW > vw - 16) {
+    cardX = r.left - cardW - 28;
+  }
+  if (cardX < 16) {
+    cardX = Math.max(16, Math.min(vw - cardW - 16, r.left + r.width / 2 - cardW / 2));
+    cardY = r.bottom + 26 + cardH < vh ? r.bottom + 26 : Math.max(16, r.top - cardH - 26);
+  }
+  cardY = Math.max(16, Math.min(vh - cardH - 16, cardY));
+  card.style.left = `${cardX}px`;
+  card.style.top = `${cardY}px`;
+
+  // Draw curved SVG arrow from the nearest edge of the card to the center of the target edge
+  const cr = card.getBoundingClientRect();
+  const tx = r.left + r.width / 2;
+  const ty = r.top + r.height / 2;
+  let sx = cr.left + cr.width / 2;
+  let sy = cr.top + cr.height / 2;
+  let ex = tx;
+  let ey = ty;
+
+  if (cr.right < r.left) {
+    sx = cr.right;
+    sy = cr.top + cr.height / 2;
+    ex = r.left - 8;
+    ey = r.top + Math.min(r.height * 0.5, 48);
+  } else if (cr.left > r.right) {
+    sx = cr.left;
+    sy = cr.top + cr.height / 2;
+    ex = r.right + 8;
+    ey = r.top + Math.min(r.height * 0.5, 48);
+  } else if (cr.top > r.bottom) {
+    sx = cr.left + cr.width / 2;
+    sy = cr.top;
+    ex = tx;
+    ey = r.bottom + 8;
+  } else {
+    sx = cr.left + cr.width / 2;
+    sy = cr.bottom;
+    ex = tx;
+    ey = r.top - 8;
+  }
+
+  const cx = (sx + ex) / 2;
+  const cy = Math.min(sy, ey) - 18;
+  arrowPath.setAttribute('d', `M ${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}`);
+}
+
+let sseStarted = false;
+async function bootstrapAuthenticatedSession() {
+  if (isAdmin()) {
+    await loadAccounts();
+  }
+  await Promise.all([
+    loadOverview(),
+    loadActiveAsset(),
+    loadPortfolio(),
+    loadEtfs(),
+    loadEvents(),
+    loadInterconnections(),
+    loadLeaderboard(),
+    loadTeacherData(),
+    loadCentralBankAndBonds(false)
+  ]);
+  if (!sseStarted) {
+    sseStarted = true;
+    connectSSE();
+  }
+}
+
 async function init() {
   const newsLink = $('nav-news-link');
   if (newsLink) {
@@ -2663,18 +3497,23 @@ async function init() {
     state.mapFocusSymbol = state.activeSymbol;
   }
   bindEvents();
-  await loadAccounts();
-  await Promise.all([
-    loadOverview(),
-    loadActiveAsset(),
-    loadPortfolio(),
-    loadEvents(),
-    loadInterconnections(),
-    loadLeaderboard(),
-    loadTeacherData(),
-    loadCentralBankAndBonds(false)
-  ]);
-  connectSSE();
+
+  if (state.authToken) {
+    try {
+      const me = await api('/api/sim/auth/me');
+      if (me.authenticated && me.account) {
+        setSessionAuth(state.authToken, me.account);
+        showAppShell();
+        await bootstrapAuthenticatedSession();
+        return;
+      }
+    } catch {
+      // Token invalid or expired; fall through to landing screen
+    }
+    setSessionAuth(null, null);
+  }
+
+  showLandingScreen();
 }
 
 init().catch((err) => {

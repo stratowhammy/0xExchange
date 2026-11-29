@@ -203,7 +203,7 @@ function renderHeader() {
       sched.marketHoursMode === 'MARKET_HOURS_MF'
         ? ' Operating hours: Mon–Fri 7:45 AM – 2:45 PM EST.'
         : ' Operating hours: 24/7 Continuous.';
-    syncNote.textContent = `Synced with 0xExchange (${mult}x speed): ${baseLabel} simulated interval releases every ${effectiveLabel} real time.${hoursNote}`;
+    syncNote.textContent = `Synced with AIX (${mult}x speed): ${baseLabel} simulated interval releases every ${effectiveLabel} real time.${hoursNote}`;
   }
 
   document.querySelectorAll('[data-news-ms]').forEach((btn) => {
@@ -733,7 +733,7 @@ async function openArticleModal(storyId) {
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
-        <a class="btn btn-primary btn-sm" href="${exchangeUrl}/?symbol=${encodeURIComponent(story.targetSymbol)}" target="_blank" rel="noopener" style="text-decoration:none;">View ${story.targetSymbol} on 0xExchange ↗</a>
+        <a class="btn btn-primary btn-sm" href="${exchangeUrl}/?symbol=${encodeURIComponent(story.targetSymbol)}" target="_blank" rel="noopener" style="text-decoration:none;">View ${story.targetSymbol} on AIX ↗</a>
         <button class="btn btn-ghost btn-sm" id="btn-close-article">✕</button>
       </div>
     </div>

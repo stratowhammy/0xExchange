@@ -81,7 +81,7 @@ export class ExchangeBridge {
 
   /**
    * Fetches a live point-in-time market, supply/commodity, macro central-bank,
-   * and recent-event snapshot from 0xExchange for JIT story condition evaluation.
+   * and recent-event snapshot from AIX for JIT story condition evaluation.
    */
   async fetchMarketSnapshot() {
     const [assetsRes, cbRes, eventsRes] = await Promise.all([

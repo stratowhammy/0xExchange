@@ -1,5 +1,6 @@
 data/*.db
 data/*.db-*
+data/backups/
 node_modules/
 .DS_Store
 opex-core/

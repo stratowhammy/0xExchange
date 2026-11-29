@@ -2,6 +2,7 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -367,18 +368,18 @@ describe('0xNet AI Securities Exchange Simulator', () => {
 
       const offerings = await (await fetch(`${app.url}/api/sim/bonds/offerings`)).json();
       assert.equal(offerings.policyRate, 6.00);
-      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'DTB-3M').annualRatePct, 6.05);
-      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'DTB-10Y').annualRatePct, 6.35);
+      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'TB-3M').annualRatePct, 6.05);
+      assert.equal(offerings.offerings.find((o) => o.seriesCode === 'TB-10Y').annualRatePct, 6.35);
 
       const buyRes = await (await fetch(`${app.url}/api/sim/bonds/buy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'bob' },
-        body: JSON.stringify({ seriesCode: 'DTB-1Y', principalDelta: 10000 })
+        body: JSON.stringify({ seriesCode: 'TB-1Y', principalDelta: 10000 })
       })).json();
       assert.equal(buyRes.ok, true);
       assert.equal(buyRes.bond.annualRatePct, 6.15);
 
-      // Fast-forward 15 minutes to mature DTB-1Y (10m maturity) and earn 1Y * 6.15% = 615.00 Δ interest
+      // Fast-forward 15 minutes to mature TB-1Y (10m maturity) and earn 1Y * 6.15% = 615.00 Δ interest
       const settleRes = await (await fetch(`${app.url}/api/sim/bonds/settle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -604,7 +605,7 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await fetch(`${app.url}/api/sim/bonds/buy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
-        body: JSON.stringify({ seriesCode: 'DTB-1Y', principalDelta: 5000 })
+        body: JSON.stringify({ seriesCode: 'TB-1Y', principalDelta: 5000 })
       });
       await fetch(`${app.url}/api/sim/margin/open`, {
         method: 'POST',
@@ -790,6 +791,255 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       assert.ok(html.includes('data-operating-mode="MARKET_HOURS_MF"'));
       assert.ok(html.includes('data-operating-mode="ALWAYS_OPEN_24_7"'));
       assert.ok(html.includes('id="market-session-pill"'));
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('15. Disabled public signup, student vs admin login/RBAC, 6-digit account numbers, and P2P transfers', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      // Public self-registration must remain disabled (HTTP 403)
+      const regRes = await fetch(`${app.url}/api/sim/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'stranger', displayName: 'Stranger', password: 'secret' })
+      });
+      assert.equal(regRes.status, 403);
+
+      // Login as student alice (assigned password aix2026) and admin (admin2026)
+      const aliceLogin = await (
+        await fetch(`${app.url}/api/sim/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'alice', password: process.env.DEFAULT_STUDENT_PASSWORD || 'aix2026' })
+        })
+      ).json();
+      assert.equal(aliceLogin.ok, true);
+      assert.equal(aliceLogin.account.role, 'STUDENT');
+      assert.match(aliceLogin.account.accountNumber, /^\d{6}$/);
+
+      const adminLogin = await (
+        await fetch(`${app.url}/api/sim/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin2026' })
+        })
+      ).json();
+      assert.equal(adminLogin.ok, true);
+      assert.equal(adminLogin.account.role, 'ADMIN');
+
+      // Student token must be blocked (403) from Admin / Central Bank controls / Backups / DeepSeek
+      for (const [method, endpoint, body] of [
+        ['GET', '/api/sim/admin/backups', null],
+        ['GET', '/api/sim/admin/monetary-history', null],
+        ['POST', '/api/sim/teacher/speed', { speedMultiplier: 10 }],
+        ['POST', '/api/sim/central-bank/autopilot', { enabled: true }],
+        ['POST', '/api/sim/admin/deepseek', { model: 'deepseek-flash' }]
+      ]) {
+        const res = await fetch(`${app.url}${endpoint}`, {
+          method,
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': aliceLogin.token },
+          ...(body ? { body: JSON.stringify(body) } : {})
+        });
+        assert.equal(res.status, 403, `Expected 403 for student on ${method} ${endpoint}`);
+      }
+
+      // Admin token can access admin endpoints and provision a new account
+      const adminAccountsRes = await fetch(`${app.url}/api/sim/admin/accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Session-Token': adminLogin.token },
+        body: JSON.stringify({ id: 'jordan', displayName: 'Jordan Lee', password: 'pw-jordan' })
+      });
+      assert.equal(adminAccountsRes.status, 201);
+      const jordanData = await adminAccountsRes.json();
+      assert.match(jordanData.account.accountNumber, /^\d{6}$/);
+
+      // P2P transfer by username (alice -> bob Δ250) and by 6-digit account number (alice -> jordan Δ150)
+      const p2pByUser = await (
+        await fetch(`${app.url}/api/sim/transfers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': aliceLogin.token },
+          body: JSON.stringify({ toIdentifier: 'bob', amountDelta: 250, memo: 'Compute split' })
+        })
+      ).json();
+      assert.equal(p2pByUser.ok, true);
+      assert.equal(p2pByUser.recipient.id, 'bob');
+
+      const p2pByNum = await (
+        await fetch(`${app.url}/api/sim/transfers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': aliceLogin.token },
+          body: JSON.stringify({ toIdentifier: jordanData.account.accountNumber, amountDelta: 150, memo: 'Acct # send' })
+        })
+      ).json();
+      assert.equal(p2pByNum.ok, true);
+      assert.equal(p2pByNum.recipient.id, 'jordan');
+      assert.equal(p2pByNum.senderPortfolio.cashDelta.available, 99600);
+
+      const jordanPort = app.exchange.getPortfolio('jordan');
+      assert.equal(jordanPort.cashDelta.available, 100150);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('16. Collateralized ETF suite (0XAI + 5 cluster ETFs) and hidden Sector Map weights', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const etfData = await (await fetch(`${app.url}/api/sim/etfs`)).json();
+      assert.equal(etfData.etfs.length, 6);
+      const syms = etfData.etfs.map((e) => e.symbol);
+      for (const s of ['0XAI', 'SIHW', 'GRDP', 'CLDM', 'APAI', 'AGTX']) {
+        assert.ok(syms.includes(s), `Missing ETF ${s}`);
+      }
+
+      // Every ETF's NAV matches the live sum of its component costs
+      const sihw = etfData.etfs.find((e) => e.symbol === 'SIHW');
+      const recomputedNav = sihw.constituents.reduce((sum, c) => sum + c.unitsPerShare * c.currentPrice, 0);
+      assert.ok(Math.abs(recomputedNav - sihw.nav) < 0.05, `Expected component-cost NAV match (${recomputedNav} vs ${sihw.nav})`);
+
+      // Investing Δ1,000 in SIHW acquires vaulted component shares in ETF_VAULT
+      const buyEtf = await (
+        await fetch(`${app.url}/api/sim/etfs/buy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({ etfSymbol: 'SIHW', amountDelta: 1000 })
+        })
+      ).json();
+      assert.equal(buyEtf.ok, true);
+      assert.ok(buyEtf.shares > 9 && buyEtf.shares < 11);
+      assert.equal(buyEtf.collateralTransfers.length, 5);
+      const vaultRows = app.exchange.store.getEtfCollateral('SIHW');
+      assert.equal(vaultRows.length, 5);
+      assert.ok(vaultRows.every((r) => r.quantity > 0), 'Every component must be vaulted as collateral');
+
+      // Redeeming all SIHW shares unwinds vault collateral back to 0
+      const sellEtf = await (
+        await fetch(`${app.url}/api/sim/etfs/sell`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({ etfSymbol: 'SIHW', shares: buyEtf.shares })
+        })
+      ).json();
+      assert.equal(sellEtf.ok, true);
+      assert.ok(sellEtf.proceedsDelta >= 995 && sellEtf.proceedsDelta <= 1005);
+      const afterVault = app.exchange.store.getEtfCollateral('SIHW');
+      assert.ok(afterVault.every((r) => r.quantity < 0.0001), 'Redemption must release vaulted collateral');
+
+      // Sector map & asset dossiers must NOT expose numeric weights to users
+      const graph = await (await fetch(`${app.url}/api/sim/interconnections`)).json();
+      assert.ok(graph.edges.length > 10);
+      assert.ok(graph.edges.every((e) => e.weight === undefined && (e.direction === 'positive' || e.direction === 'negative')));
+
+      const dossier = await (await fetch(`${app.url}/api/sim/asset/VRTX`)).json();
+      assert.ok(dossier.outgoingConnections.every((e) => e.weight === undefined));
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('17. Hourly DB backups, 48h auto-pruning, point-in-time rollback, and circulating Δ history', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aix-backup-test-'));
+    const dbPath = path.join(tmpDir, 'exchange.db');
+    const backupDir = path.join(tmpDir, 'backups');
+    const app = await createServer({
+      dbPath,
+      backupDir,
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      // Create Backup #1 (clean initial state)
+      const b1Res = await (await fetch(`${app.url}/api/sim/admin/backups`, { method: 'POST' })).json();
+      assert.equal(b1Res.ok, true);
+      const backup1Name = b1Res.backup.filename;
+
+      // Mutate state: P2P transfer + spot trade
+      await fetch(`${app.url}/api/sim/transfers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+        body: JSON.stringify({ toIdentifier: 'bob', amountDelta: 5000, memo: 'Pre-rollback transfer' })
+      });
+      assert.equal(app.exchange.getPortfolio('alice').cashDelta.available, 95000);
+
+      // Plant a synthetic 50-hour-old backup and verify pruneOldBackups removes only files >48h old
+      const oldDbName = 'aix-backup-2026-01-01T00-00-00-000Z-old1.db';
+      const oldMetaName = 'aix-backup-2026-01-01T00-00-00-000Z-old1.json';
+      fs.writeFileSync(path.join(backupDir, oldDbName), 'stale');
+      fs.writeFileSync(
+        path.join(backupDir, oldMetaName),
+        JSON.stringify({ filename: oldDbName, createdAt: Date.now() - 50 * 3600 * 1000 })
+      );
+      const pruned = app.exchange.backups.pruneOldBackups(Date.now());
+      assert.equal(pruned.deletedCount, 1);
+      assert.equal(fs.existsSync(path.join(backupDir, oldDbName)), false);
+      assert.equal(fs.existsSync(path.join(backupDir, backup1Name)), true);
+
+      // Roll back to Backup #1 -> alice's cash returns to Δ100,000.00
+      const restoreRes = await (
+        await fetch(`${app.url}/api/sim/admin/backups/restore`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: backup1Name })
+        })
+      ).json();
+      assert.equal(restoreRes.ok, true);
+      assert.equal(app.exchange.getPortfolio('alice').cashDelta.available, 100000);
+
+      // Verify monetary supply history snapshots are recorded
+      const monHist = await (await fetch(`${app.url}/api/sim/admin/monetary-history`)).json();
+      assert.ok(Array.isArray(monHist.history) && monHist.history.length >= 1);
+      assert.ok(monHist.history[0].estimatedTotalDeltaInCirculation > 0);
+    } finally {
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('18. Branding cleanup, landing page, Welcome tour UI, DeepSeek modal, and DeltaCB 0XAI coupling', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const html = await (await fetch(`${app.url}/`)).text();
+      assert.ok(html.includes('id="landing-screen"'));
+      assert.ok(html.includes('id="btn-landing-signup"') && html.includes('disabled'));
+      assert.ok(html.includes('id="btn-welcome-tour"'));
+      assert.ok(html.includes('id="welcome-tour-overlay"'));
+      assert.ok(html.includes('id="deepseek-modal"'));
+      assert.ok(!html.includes('OxExchange'));
+      assert.ok(!html.includes('0xExchange'));
+      assert.ok(!html.includes('Central Bank of Delta'));
+      assert.ok(!html.includes('DTB-'));
+
+      // Verify DeltaCB economy simulation bakes live 0XAI (base 1000) into macro dynamics
+      const cbSimPath = '/Users/sean/Downloads/DeltaCB/server/engine/simulation.mjs';
+      if (fs.existsSync(cbSimPath)) {
+        const { evolveEconomy, getInitialEconomicState } = await import(`file://${cbSimPath}`);
+        const base = getInitialEconomicState('normal', 'large_hegemon', 'normal', 'low');
+        assert.equal(base.stock_market_index, 1000);
+
+        const bullState = evolveEconomy({ ...base, stock_market_index: 1200, aix_index_change_pct: 5.0 }, { action_type: 'hold' });
+        const bearState = evolveEconomy({ ...base, stock_market_index: 800, aix_index_change_pct: -5.0 }, { action_type: 'hold' });
+        assert.ok(bullState.gdp_growth > bearState.gdp_growth, 'Stronger 0XAI composite must lift real GDP growth');
+        assert.ok(bullState.flexible_cpi > bearState.flexible_cpi, 'Stronger 0XAI composite must add demand-pull CPI pressure');
+        assert.ok(bearState.bank_lending_rate > bullState.bank_lending_rate, 'Drawdown in 0XAI must widen bank lending spreads');
+      }
     } finally {
       await app.close();
     }

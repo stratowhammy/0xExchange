@@ -333,7 +333,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   createNewsServer()
     .then(({ listenUrl, newsService }) => {
       console.log(`0xNews Engine (Separate Newspaper & Market Impact Server) running at ${listenUrl}`);
-      console.log(`  - Connected 0xExchange Target: ${newsService.bridge.exchangeUrl}`);
+      console.log(`  - Connected AIX Target: ${newsService.bridge.exchangeUrl}`);
       console.log(`  - Seeded Stories: ${newsService.store.countStories()}`);
       console.log(`  - Prewritten Queue: ${newsService.getQueueSummary().queued}/${newsService.getQueueSummary().total} queued`);
       console.log(`  - DeepSeek Rewrite Model: ${newsService.getDeepSeekConfig().model}`);

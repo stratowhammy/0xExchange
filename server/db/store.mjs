@@ -213,11 +213,103 @@ export class ExchangeStore {
         ON after_hours_order_queue(status, scheduled_for_at ASC, id ASC);
       CREATE INDEX IF NOT EXISTS idx_after_hours_owner
         ON after_hours_order_queue(account_id, id DESC);
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS p2p_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        from_account_id TEXT NOT NULL,
+        to_account_id TEXT NOT NULL,
+        from_account_number TEXT,
+        to_account_number TEXT,
+        amount_delta REAL NOT NULL,
+        memo TEXT,
+        initiated_by TEXT NOT NULL,
+        timestamp INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_p2p_from_ts ON p2p_transfers(from_account_id, timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_p2p_to_ts ON p2p_transfers(to_account_id, timestamp DESC);
+
+      CREATE TABLE IF NOT EXISTS etf_collateral_holdings (
+        etf_symbol TEXT NOT NULL,
+        component_symbol TEXT NOT NULL,
+        quantity REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (etf_symbol, component_symbol)
+      );
+
+      CREATE TABLE IF NOT EXISTS monetary_supply_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        estimated_total_delta REAL NOT NULL,
+        user_circulating_delta REAL NOT NULL,
+        market_maker_float_delta REAL NOT NULL,
+        total_debt_transacted_delta REAL NOT NULL,
+        active_economy_debt_delta REAL NOT NULL,
+        ai_index_value REAL NOT NULL,
+        policy_rate REAL NOT NULL,
+        inflation_cpi REAL NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_monetary_hist_ts ON monetary_supply_history(timestamp DESC);
+    `);
+
+    const cols = this.db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
+    if (!cols.includes('account_number')) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN account_number TEXT;');
+    }
+    if (!cols.includes('password_hash')) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN password_hash TEXT;');
+    }
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_number ON accounts(account_number);');
+
+    // One-time migration from legacy DTB-* bond series codes to TB-*
+    this.db.exec(`
+      UPDATE treasury_bonds
+      SET series_code = REPLACE(series_code, 'DTB-', 'TB-'),
+          series_name = REPLACE(series_name, 'Delta T-', 'T-')
+      WHERE series_code LIKE 'DTB-%';
+
+      UPDATE bond_transactions
+      SET series_code = REPLACE(series_code, 'DTB-', 'TB-')
+      WHERE series_code LIKE 'DTB-%';
     `);
   }
 
   close() {
-    this.db.close();
+    if (this.db) {
+      this.db.close();
+      this.db = null;
+    }
+  }
+
+  reopen() {
+    this.close();
+    this.db = new DatabaseSync(this.dbPath);
+    if (this.dbPath !== ':memory:') {
+      this.db.exec('PRAGMA journal_mode = WAL;');
+    }
+    this.db.exec('PRAGMA synchronous = NORMAL;');
+    this._initSchema();
+  }
+
+  backupToFile(destPath) {
+    if (this.dbPath === ':memory:') {
+      throw new Error('Cannot backup an in-memory database directly without file persistence.');
+    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    if (fs.existsSync(destPath)) {
+      fs.unlinkSync(destPath);
+    }
+    const escaped = destPath.replace(/'/g, "''");
+    this.db.exec(`VACUUM INTO '${escaped}';`);
   }
 
   resetAll() {
@@ -233,6 +325,10 @@ export class ExchangeStore {
       DELETE FROM bond_transactions;
       DELETE FROM margin_positions;
       DELETE FROM after_hours_order_queue;
+      DELETE FROM sessions;
+      DELETE FROM p2p_transfers;
+      DELETE FROM etf_collateral_holdings;
+      DELETE FROM monetary_supply_history;
     `);
   }
 
@@ -241,20 +337,90 @@ export class ExchangeStore {
     return Number(row.cnt) > 0;
   }
 
-  upsertAccount({ id, displayName, role = 'STUDENT', initialDelta = 100000, createdAt = Date.now() }) {
+  upsertAccount({
+    id,
+    displayName,
+    role = 'STUDENT',
+    initialDelta = 100000,
+    createdAt = Date.now(),
+    accountNumber = null,
+    passwordHash = null
+  }) {
     this.db.prepare(`
-      INSERT INTO accounts (id, display_name, role, initial_delta, created_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, role = excluded.role
-    `).run(id, displayName, role, initialDelta, createdAt);
+      INSERT INTO accounts (id, display_name, role, initial_delta, created_at, account_number, password_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        display_name = excluded.display_name,
+        role = excluded.role,
+        account_number = COALESCE(excluded.account_number, accounts.account_number),
+        password_hash = COALESCE(excluded.password_hash, accounts.password_hash)
+    `).run(id, displayName, role, initialDelta, createdAt, accountNumber ?? null, passwordHash ?? null);
   }
 
   getAccounts() {
-    return this.db.prepare('SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt FROM accounts ORDER BY role DESC, id ASC').all();
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts ORDER BY role DESC, id ASC'
+      )
+      .all();
   }
 
   getAccount(id) {
-    return this.db.prepare('SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt FROM accounts WHERE id = ?').get(id);
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE id = ?'
+      )
+      .get(id);
+  }
+
+  getAccountByNumber(accountNumber) {
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE account_number = ?'
+      )
+      .get(String(accountNumber || '').trim());
+  }
+
+  getAccountByIdentifier(identifier) {
+    const clean = String(identifier || '').trim();
+    if (!clean) return null;
+    if (/^\d{6}$/.test(clean)) {
+      const byNum = this.getAccountByNumber(clean);
+      if (byNum) return byNum;
+    }
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE LOWER(id) = LOWER(?)'
+      )
+      .get(clean);
+  }
+
+  getAccountWithAuth(identifier) {
+    const clean = String(identifier || '').trim();
+    if (!clean) return null;
+    if (/^\d{6}$/.test(clean)) {
+      const byNum = this.db
+        .prepare(
+          'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE account_number = ?'
+        )
+        .get(clean);
+      if (byNum) return byNum;
+    }
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE LOWER(id) = LOWER(?)'
+      )
+      .get(clean);
+  }
+
+  setAccountCredentials(id, { accountNumber = null, passwordHash = null } = {}) {
+    if (accountNumber !== null && accountNumber !== undefined) {
+      this.db.prepare('UPDATE accounts SET account_number = ? WHERE id = ?').run(String(accountNumber), id);
+    }
+    if (passwordHash !== null && passwordHash !== undefined) {
+      this.db.prepare('UPDATE accounts SET password_hash = ? WHERE id = ?').run(String(passwordHash), id);
+    }
+    return this.getAccount(id);
   }
 
   setBalance(accountId, currency, available, locked = 0) {
@@ -942,5 +1108,184 @@ export class ExchangeStore {
       pendingTotal: counts.QUEUED + counts.SCHEDULED,
       nextScheduledAt: nextSched?.nextAt ? Number(nextSched.nextAt) : null
     };
+  }
+
+  // ---- Sessions ----
+
+  createSession({ token, accountId, role, createdAt = Date.now(), expiresAt }) {
+    this.db.prepare(`
+      INSERT INTO sessions (token, account_id, role, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(token, accountId, role, Number(createdAt), Number(expiresAt));
+    return this.getSession(token);
+  }
+
+  getSession(token) {
+    if (!token) return null;
+    return this.db
+      .prepare(`
+        SELECT s.token, s.account_id AS accountId, s.role, s.created_at AS createdAt, s.expires_at AS expiresAt,
+               a.display_name AS displayName, a.account_number AS accountNumber
+        FROM sessions s
+        JOIN accounts a ON a.id = s.account_id
+        WHERE s.token = ?
+      `)
+      .get(String(token));
+  }
+
+  deleteSession(token) {
+    if (!token) return;
+    this.db.prepare('DELETE FROM sessions WHERE token = ?').run(String(token));
+  }
+
+  purgeExpiredSessions(now = Date.now()) {
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Number(now));
+  }
+
+  // ---- Peer-to-Peer Transfers ----
+
+  insertP2PTransfer({
+    fromAccountId,
+    toAccountId,
+    fromAccountNumber = null,
+    toAccountNumber = null,
+    amountDelta,
+    memo = '',
+    initiatedBy,
+    timestamp = Date.now()
+  }) {
+    const res = this.db.prepare(`
+      INSERT INTO p2p_transfers (
+        from_account_id, to_account_id, from_account_number, to_account_number,
+        amount_delta, memo, initiated_by, timestamp
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      fromAccountId,
+      toAccountId,
+      fromAccountNumber,
+      toAccountNumber,
+      Number(amountDelta),
+      String(memo || ''),
+      String(initiatedBy || fromAccountId),
+      Number(timestamp)
+    );
+    return this.db
+      .prepare(`
+        SELECT id, from_account_id AS fromAccountId, to_account_id AS toAccountId,
+               from_account_number AS fromAccountNumber, to_account_number AS toAccountNumber,
+               amount_delta AS amountDelta, memo, initiated_by AS initiatedBy, timestamp
+        FROM p2p_transfers WHERE id = ?
+      `)
+      .get(Number(res.lastInsertRowid));
+  }
+
+  getP2PTransfersForAccount(accountId, limit = 50) {
+    return this.db
+      .prepare(`
+        SELECT id, from_account_id AS fromAccountId, to_account_id AS toAccountId,
+               from_account_number AS fromAccountNumber, to_account_number AS toAccountNumber,
+               amount_delta AS amountDelta, memo, initiated_by AS initiatedBy, timestamp
+        FROM p2p_transfers
+        WHERE from_account_id = ? OR to_account_id = ?
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?
+      `)
+      .all(String(accountId), String(accountId), Number(limit));
+  }
+
+  getAllP2PTransfers(limit = 100) {
+    return this.db
+      .prepare(`
+        SELECT id, from_account_id AS fromAccountId, to_account_id AS toAccountId,
+               from_account_number AS fromAccountNumber, to_account_number AS toAccountNumber,
+               amount_delta AS amountDelta, memo, initiated_by AS initiatedBy, timestamp
+        FROM p2p_transfers
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?
+      `)
+      .all(Number(limit));
+  }
+
+  // ---- ETF Collateral Holdings ----
+
+  getEtfCollateral(etfSymbol = null) {
+    const rows = etfSymbol
+      ? this.db
+          .prepare(
+            'SELECT etf_symbol AS etfSymbol, component_symbol AS componentSymbol, quantity, updated_at AS updatedAt FROM etf_collateral_holdings WHERE etf_symbol = ? ORDER BY component_symbol ASC'
+          )
+          .all(String(etfSymbol).toUpperCase())
+      : this.db
+          .prepare(
+            'SELECT etf_symbol AS etfSymbol, component_symbol AS componentSymbol, quantity, updated_at AS updatedAt FROM etf_collateral_holdings ORDER BY etf_symbol ASC, component_symbol ASC'
+          )
+          .all();
+    return rows.map((r) => ({ ...r, quantity: Number(r.quantity), updatedAt: Number(r.updatedAt) }));
+  }
+
+  adjustEtfCollateral(etfSymbol, componentSymbol, deltaQty, now = Date.now()) {
+    const etf = String(etfSymbol).toUpperCase();
+    const comp = String(componentSymbol).toUpperCase();
+    const row = this.db
+      .prepare('SELECT quantity FROM etf_collateral_holdings WHERE etf_symbol = ? AND component_symbol = ?')
+      .get(etf, comp);
+    const cur = row ? Number(row.quantity) : 0;
+    const next = Math.max(0, Number((cur + Number(deltaQty)).toFixed(6)));
+    this.setEtfCollateral(etf, comp, next, now);
+    return next;
+  }
+
+  setEtfCollateral(etfSymbol, componentSymbol, quantity, now = Date.now()) {
+    const etf = String(etfSymbol).toUpperCase();
+    const comp = String(componentSymbol).toUpperCase();
+    this.db.prepare(`
+      INSERT INTO etf_collateral_holdings (etf_symbol, component_symbol, quantity, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(etf_symbol, component_symbol) DO UPDATE SET
+        quantity = excluded.quantity,
+        updated_at = excluded.updated_at
+    `).run(etf, comp, Number(quantity), Number(now));
+  }
+
+  // ---- Monetary Supply Time-Series History ----
+
+  insertMonetarySupplySnapshot(snap) {
+    const res = this.db.prepare(`
+      INSERT INTO monetary_supply_history (
+        timestamp, estimated_total_delta, user_circulating_delta, market_maker_float_delta,
+        total_debt_transacted_delta, active_economy_debt_delta, ai_index_value, policy_rate, inflation_cpi
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      Number(snap.timestamp || Date.now()),
+      Number(snap.estimatedTotalDeltaInCirculation || 0),
+      Number(snap.userCirculatingDelta || 0),
+      Number(snap.marketMakerFloatDelta || 0),
+      Number(snap.totalDebtTransactedDelta || 0),
+      Number(snap.activeEconomyDebtDelta || 0),
+      Number(snap.aiIndexValue || 1000),
+      Number(snap.policyRate || 4.25),
+      Number(snap.inflationCpi || 3.4)
+    );
+    return Number(res.lastInsertRowid);
+  }
+
+  getMonetarySupplyHistory(limit = 240) {
+    const rows = this.db
+      .prepare(`
+        SELECT id, timestamp,
+               estimated_total_delta AS estimatedTotalDeltaInCirculation,
+               user_circulating_delta AS userCirculatingDelta,
+               market_maker_float_delta AS marketMakerFloatDelta,
+               total_debt_transacted_delta AS totalDebtTransactedDelta,
+               active_economy_debt_delta AS activeEconomyDebtDelta,
+               ai_index_value AS aiIndexValue,
+               policy_rate AS policyRate,
+               inflation_cpi AS inflationCpi
+        FROM monetary_supply_history
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?
+      `)
+      .all(Number(limit));
+    return rows.reverse();
   }
 }

@@ -186,7 +186,9 @@ export class MarketHoursManager {
     const acct = this.store.getAccount(accountId);
     if (!acct) throw new Error(`Unknown account: ${accountId}`);
 
-    const cleanSym = symbol === '0XAI' ? '0XAI' : this.exchange.normalizeTicker(symbol);
+    const cleanSym = this.exchange.etfs?.isEtfSymbol(symbol) || symbol === '0XAI'
+      ? String(symbol).trim().toUpperCase()
+      : this.exchange.normalizeTicker(symbol);
     if (!cleanSym) throw new Error(`Unknown market symbol: ${symbol}`);
 
     const queued = this.store.enqueueAfterHoursOrder({
@@ -318,21 +320,35 @@ export class MarketHoursManager {
         realizedPnlDelta: res.realizedPnlDelta
       };
     }
-    if (item.orderKind === 'INDEX_BUY') {
-      const res = this.exchange.buyIndexFund({
-        accountId: item.accountId,
-        amountDelta: Number(p.amountDelta),
-        timestamp: nowMs
-      });
-      return { shares: res.shares, indexValue: res.index.indexValue };
+    if (item.orderKind === 'INDEX_BUY' || item.orderKind === 'ETF_BUY') {
+      const res = this.exchange.etfs
+        ? this.exchange.etfs.buyEtf({
+            accountId: item.accountId,
+            etfSymbol: p.etfSymbol || item.symbol || '0XAI',
+            amountDelta: Number(p.amountDelta),
+            timestamp: nowMs
+          })
+        : this.exchange.buyIndexFund({
+            accountId: item.accountId,
+            amountDelta: Number(p.amountDelta),
+            timestamp: nowMs
+          });
+      return { shares: res.shares, indexValue: res.index?.indexValue, nav: res.nav };
     }
-    if (item.orderKind === 'INDEX_SELL') {
-      const res = this.exchange.sellIndexFund({
-        accountId: item.accountId,
-        shares: Number(p.shares),
-        timestamp: nowMs
-      });
-      return { proceedsDelta: res.proceedsDelta, indexValue: res.index.indexValue };
+    if (item.orderKind === 'INDEX_SELL' || item.orderKind === 'ETF_SELL') {
+      const res = this.exchange.etfs
+        ? this.exchange.etfs.sellEtf({
+            accountId: item.accountId,
+            etfSymbol: p.etfSymbol || item.symbol || '0XAI',
+            shares: Number(p.shares),
+            timestamp: nowMs
+          })
+        : this.exchange.sellIndexFund({
+            accountId: item.accountId,
+            shares: Number(p.shares),
+            timestamp: nowMs
+          });
+      return { proceedsDelta: res.proceedsDelta, indexValue: res.index?.indexValue, nav: res.nav };
     }
     throw new Error(`Unsupported queued order kind: ${item.orderKind}`);
   }

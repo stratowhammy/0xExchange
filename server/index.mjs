@@ -68,12 +68,33 @@ export async function createServer({
   startScheduler = true,
   speedMultiplier = Number(process.env.SIM_SPEED || 1),
   deltaCbUrl = process.env.DELTA_CB_URL || 'http://127.0.0.1:8090',
-  enableCentralBankSync = true
+  enableCentralBankSync = true,
+  backupDir = null
 } = {}) {
-  const exchange = new ExchangeEngine({ dbPath, deltaCbUrl });
+  const exchange = new ExchangeEngine({ dbPath, deltaCbUrl, backupDir });
   const scheduler = new StaggeredScheduler(exchange, { speedMultiplier });
   if (startScheduler) {
     scheduler.start();
+  }
+
+  // Record initial circulating Δ snapshot + every 60s for Admin time-series chart
+  try {
+    exchange.bonds.recordMonetarySupplySnapshot(Date.now());
+  } catch {
+    // ignore
+  }
+  const monetaryInterval = setInterval(() => {
+    try {
+      exchange.bonds.recordMonetarySupplySnapshot(Date.now());
+    } catch {
+      // ignore
+    }
+  }, 60_000);
+  if (typeof monetaryInterval.unref === 'function') monetaryInterval.unref();
+
+  // Start automatic hourly SQLite backups (retains last 48 hours)
+  if (exchange.backups && exchange.backups.isEnabled()) {
+    exchange.backups.startHourlySchedule();
   }
 
   let cbInterval = null;
@@ -101,7 +122,7 @@ export async function createServer({
         exchange.bonds.runAutopilotStep({ now, propagateToMarkets: true });
       }
     } catch (err) {
-      console.error('[0xExchange] Central Bank Autopilot error:', err.message);
+      console.error('[AIX] Central Bank Autopilot error:', err.message);
     }
   }, 1000);
   if (typeof autopilotInterval.unref === 'function') autopilotInterval.unref();
@@ -113,7 +134,7 @@ export async function createServer({
         exchange.marketHours.tick(Date.now());
       }
     } catch (err) {
-      console.error('[0xExchange] Pre-Open Back-Order processor error:', err.message);
+      console.error('[AIX] Pre-Open Back-Order processor error:', err.message);
     }
   }, 250);
   if (typeof backOrderInterval.unref === 'function') backOrderInterval.unref();
@@ -123,7 +144,7 @@ export async function createServer({
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Account-Id'
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Account-Id, X-Session-Token'
       });
       res.end();
       return;
@@ -195,8 +216,10 @@ export async function createServer({
     listenUrl: `http://${boundHost}:${actualPort}`,
     async close() {
       if (cbInterval) clearInterval(cbInterval);
+      clearInterval(monetaryInterval);
       clearInterval(autopilotInterval);
       clearInterval(backOrderInterval);
+      if (exchange.backups) exchange.backups.stop();
       scheduler.stop();
       exchange.close();
       await new Promise((resolve) => server.close(resolve));

@@ -171,12 +171,12 @@ export async function generateNewsStory({
 
   const inversionSentence = competitorInversion
     ? `Meanwhile, rival firms in ${asset.sector} may actually see the opposite reaction as investors rotate money between competing winners and losers.`
-    : `Connected suppliers and downstream buyers across the 0xExchange supply chain could also feel second-round effects in coming sessions.`;
+    : `Connected suppliers and downstream buyers across the AIX supply chain could also feel second-round effects in coming sessions.`;
 
   const story = customContext || [
     `${arcIntro}${link} (${asset.symbol}) ${moveVerb} near Δ${priceStr} per unit as market desks reacted to new developments around ${driver.toLowerCase()}.`,
     `${moodQuote} Led by ${asset.ceo || 'its leadership team'}, ${asset.name} plays a central role in ${asset.sector}, where ${asset.revenueModel.toLowerCase()}`,
-    `${scopeSentence} ${inversionSentence} Traders on 0xExchange are closely checking order-book demand and watching how Delta (Δ) flows shift ahead of the next market close.`
+    `${scopeSentence} ${inversionSentence} Traders on AIX are closely checking order-book demand and watching how Delta (Δ) flows shift ahead of the next market close.`
   ].join('\n\n');
 
   const expectedOutcome = dir === 'UP'
@@ -231,7 +231,7 @@ export function generateEarningsArticle({
   const context = [
     `${link} (${asset.symbol}) officially released its quarterly financial report today, and the headline takeaway was clear: the ${asset.sector} company ${beatOrMiss} following ${sentimentScore >= 0 ? 'predominantly upbeat' : 'cautious'} recent coverage.`,
     `Executives led by ${asset.ceo || 'the management team'} pointed to ${direction === 'UP' ? asset.keyCatalysts.toLowerCase() : asset.keyRisks.toLowerCase()} as the main driver behind the quarter's numbers. According to ${npcFull}, "Quarterly reports turn weeks of news headlines into real Delta (Δ) profits and losses, which is why long-term investors pay close attention to them."`,
-    `Looking ahead, analysts will watch whether ${asset.name}'s core business—where ${asset.revenueModel.toLowerCase()}—can sustain momentum against shifting electricity and compute costs across 0xExchange.`,
+    `Looking ahead, analysts will watch whether ${asset.name}'s core business—where ${asset.revenueModel.toLowerCase()}—can sustain momentum against shifting electricity and compute costs across AIX.`,
     `**Projected Future Earnings:** ${projectedMillions.toFixed(1)} Million Δ`
   ].join('\n\n');
 

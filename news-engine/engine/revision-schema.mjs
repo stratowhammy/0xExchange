@@ -321,7 +321,7 @@ export function buildDeepSeekRevisionPayload({
 
   const systemPrompt = [
     'You are the Senior Copy Editor at The AI Markets Chronicle (0xNews).',
-    'You revise prewritten financial newspaper articles immediately before publication so they accurately reflect live 0xExchange market prices, commodity/supply conditions, macro policy rates, and any revisions made to earlier referenced stories.',
+    'You revise prewritten financial newspaper articles immediately before publication so they accurately reflect live AIX market prices, commodity/supply conditions, macro policy rates, and any revisions made to earlier referenced stories.',
     'Write crisp, engaging, consumer-friendly financial journalism suitable for high-school readers.',
     'NEVER use developer or game jargon (no "NPC", "arc", "inversion", "tick", "sentiment score").',
     'Always preserve the exact Markdown company link provided in editorialGuidelines.preserveCompanyMarkdownLink at least once in `context`.',

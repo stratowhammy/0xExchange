@@ -1,8 +1,4 @@
-import { parseRequestParams, sendJson } from './opex-routes.mjs';
-
-function getAccountId(req, params) {
-  return req.headers['x-account-id'] || params.accountId || 'alice';
-}
+import { parseRequestParams, resolveEffectiveAccountId, sendJson } from './opex-routes.mjs';
 
 export async function handleCentralBankRoute(req, res, urlObj, exchange) {
   const pathname = urlObj.pathname;
@@ -39,6 +35,8 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/sync') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const pull = await exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false });
       const push = await exchange.bonds.pushTelemetryToDeltaCb();
       return sendJson(res, 200, {
@@ -50,6 +48,8 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/action') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const actionMap = {
         'rate-decision': '/api/v1/actions/rate-decision',
@@ -101,6 +101,8 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const autopilot = exchange.bonds.setAutopilotConfig({
         enabled: params.enabled,
@@ -115,6 +117,8 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot/step') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       if (params.mode) {
         exchange.bonds.setAutopilotConfig({ mode: params.mode });
@@ -141,7 +145,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
 
     if (method === 'GET' && pathname === '/api/sim/bonds/portfolio') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       return sendJson(res, 200, exchange.bonds.getPortfolioBonds(accountId));
     }
 
@@ -151,7 +155,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
 
     if (method === 'POST' && pathname === '/api/sim/bonds/buy') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const bond = exchange.bonds.buyBond({
         accountId,
         seriesCode: params.seriesCode,
@@ -166,7 +170,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
 
     if (method === 'POST' && pathname === '/api/sim/bonds/redeem') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = getAccountId(req, params);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       const result = exchange.bonds.redeemBond({
         accountId,
         bondId: params.bondId
@@ -179,6 +183,8 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/bonds/settle') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const settled = params.advanceMs
         ? exchange.bonds.fastForwardBonds({
@@ -192,6 +198,6 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
 
     return false;
   } catch (err) {
-    return sendJson(res, 400, { error: err.message });
+    return sendJson(res, err.statusCode || 400, { error: err.message });
   }
 }

@@ -12,7 +12,7 @@
     "isFiat": true,
     "category": "Fiat Settlement Currency",
     "tagline": "Steady cash used to price and trade everything on the exchange",
-    "backstory": "Think of Delta (Δ) as the US dollar of the 0xNet exchange. By rule, 1.00 Δ is always worth 1.00 Δ—its value never goes up or down. That way, when you see a company's stock jump from 100 Δ to 110 Δ, you know the company actually became more valuable rather than the cash itself changing.\n\nEvery student starts with 100,000.00 Δ in cash. You use Delta to buy shares, commodities, and digital coins, and whenever you sell something, you get Delta back into your account."
+    "backstory": "Think of Delta (Δ) as the sole settlement currency of AIX. By rule, 1.00 Δ is always worth 1.00 Δ—its value never goes up or down. That way, when you see a company's stock jump from 100 Δ to 110 Δ, you know the company actually became more valuable rather than the cash itself changing.\n\nEvery student starts with 100,000.00 Δ in cash. You use Delta to buy shares, commodities, and digital coins, and whenever you sell something, you get Delta back into your account."
   },
   "assets": [
     {
@@ -208,7 +208,7 @@
       "headquarters": "Charlotte, North Carolina",
       "ceo": "Claire Holloway",
       "tagline": "Compact nuclear reactors built right next to AI data centers",
-      "backstory": "Waiting years for the public power grid to add new high-voltage lines can stall a billion-dollar AI project. Solis Modular Nuclear (SMRN) builds smaller, factory-made nuclear reactors that sit right next to Megalith (MGLM) data centers and provide steady, carbon-free power 24/7 under 20-year contracts.\n\nWhen Grid Energy Futures (NRG) jump, investors pile into SMRN because clean, dedicated nuclear power looks way more attractive. Each Solis plant also needs heavy electrical gear from FluxCore (FLUX), and over time, bringing new nuclear power online helps cool down high electricity prices.",
+      "backstory": "Waiting years for the public power grid to add new high-voltage lines can stall a billion-Δ AI project. Solis Modular Nuclear (SMRN) builds smaller, factory-made nuclear reactors that sit right next to Megalith (MGLM) data centers and provide steady, carbon-free power 24/7 under 20-year contracts.\n\nWhen Grid Energy Futures (NRG) jump, investors pile into SMRN because clean, dedicated nuclear power looks way more attractive. Each Solis plant also needs heavy electrical gear from FluxCore (FLUX), and over time, bringing new nuclear power online helps cool down high electricity prices.",
       "revenueModel": "Long-term 20-year electricity sales contracts directly with big data center operators.",
       "keyRisks": "Government safety permit delays, nuclear fuel shortages, and construction cost overruns.",
       "keyCatalysts": "Spikes in Grid Energy Futures (NRG), new MGLM campus deals, and faster government approvals."

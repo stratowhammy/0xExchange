@@ -3,26 +3,103 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>0xExchange — Securities &amp; Commodities Exchange</title>
+  <title>AIX — AI Securities &amp; Commodities Exchange</title>
   <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
 
+  <!-- Marketing Landing & Sign-In Gate -->
+  <div id="landing-screen" class="landing-screen">
+    <div class="landing-container">
+      <header class="landing-header">
+        <div class="landing-brand">
+          <img src="/logo.png" alt="AIX — 0xNet AI Exchange" class="landing-logo-img" />
+          <div>
+            <div class="landing-eyebrow">INSTITUTIONAL AI MARKET INFRASTRUCTURE</div>
+            <h1 class="landing-title">AIX — AI Securities &amp; Commodities Exchange</h1>
+          </div>
+        </div>
+        <div class="landing-live-pill">
+          <span class="session-dot"></span>
+          <span id="landing-index-pill">0XAI Composite: Δ1,000.00 · 24 Markets Live</span>
+        </div>
+      </header>
+
+      <div class="landing-grid">
+        <div class="landing-hero">
+          <h2>Trade Silicon, Compute, Energy &amp; Frontier AI Equities on One Unified Book.</h2>
+          <p class="landing-lead">
+            AIX mirrors a real securities &amp; commodities exchange quoted exclusively in constant Delta (Δ). Analyze supply-chain ripples, trade 2x–5x margin &amp; 1x–5x short books, hedge with Treasury Bonds, and allocate across physical-backed sector ETFs.
+          </p>
+
+          <div class="landing-features">
+            <div class="landing-feature-card">
+              <strong>Live Order-Book Execution</strong>
+              <p class="small muted">Continuous L2 order matching across 24 semiconductors, hyperscale cloud, energy &amp; compute contracts.</p>
+            </div>
+            <div class="landing-feature-card">
+              <strong>Collateralized Basket ETFs</strong>
+              <p class="small muted">Invest in the 20-company Composite Index (0XAI) and 5 physical-backed AI sector ETFs priced live from underlying shares.</p>
+            </div>
+            <div class="landing-feature-card">
+              <strong>Macro &amp; Fixed Income Desk</strong>
+              <p class="small muted">Monitor Central Bank policy transparency metrics, Treasury Bond yield curves, and CPI-linked margin borrow rates.</p>
+            </div>
+            <div class="landing-feature-card">
+              <strong>Instant Delta P2P Clearing</strong>
+              <p class="small muted">Send and settle Δ directly with peers using unique 6-digit clearing account numbers or trader usernames.</p>
+            </div>
+          </div>
+        </div>
+
+        <aside class="landing-auth-card panel">
+          <div class="panel-header">
+            <h3>Trader Sign In</h3>
+            <span class="badge">Assigned Credentials</span>
+          </div>
+          <form id="landing-login-form" class="ticket-form">
+            <div class="form-group">
+              <label for="login-username">Username or 6-Digit Account #</label>
+              <input type="text" id="login-username" placeholder="e.g. alice or 100101" autocomplete="username" required />
+            </div>
+            <div class="form-group">
+              <label for="login-password">Password</label>
+              <input type="password" id="login-password" placeholder="Enter assigned password" autocomplete="current-password" required />
+            </div>
+            <div id="login-error" class="small hidden" style="color:var(--red);"></div>
+            <button type="submit" id="btn-landing-signin" class="btn btn-primary btn-block">Sign In to AIX Terminal</button>
+
+            <hr style="border-color:var(--border);margin:8px 0;" />
+
+            <button type="button" id="btn-landing-signup" class="btn btn-ghost btn-block" disabled title="Self-registration disabled">
+              Create Account (Disabled)
+            </button>
+            <p class="small muted" style="margin:4px 0 0;line-height:1.45;">
+              Public self-registration is disabled to minimize student information stored on the server. Use the login username and password provided by your administrator.
+            </p>
+          </form>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authenticated Exchange Application Shell -->
+  <div id="app-shell" class="hidden">
   <!-- Top Persistent Header & Benchmark Ticker Bar -->
   <header class="topbar">
     <div class="topbar-brand">
       <div class="brand-logo">
-        <img src="/logo.png" alt="0xNet AI Exchange" class="brand-logo-img" />
+        <img src="/logo.png" alt="AIX — 0xNet AI Exchange" class="brand-logo-img" />
       </div>
     </div>
 
     <div class="topbar-benchmarks" id="topbar-benchmarks">
-      <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Delta Central Bank Policy Rate">
+      <div class="bench-pill bench-cb" id="topbar-cb-pill" title="Central Bank Policy Rate">
         <span class="bench-sym">CB Rate</span>
         <span class="mono" id="topbar-cb-rate">4.25%</span>
-        <span class="bench-tag">DELTA CB</span>
+        <span class="bench-tag">CENTRAL BANK</span>
       </div>
       <!-- OHM, ZTA, NRG, CMP populated dynamically -->
     </div>
@@ -37,29 +114,39 @@
         <span class="sse-label">Connecting...</span>
       </div>
 
-      <div class="account-box">
-        <label for="account-select">Account:</label>
+      <div class="account-box hidden" id="admin-account-switcher">
+        <label for="account-select">Inspect:</label>
         <select id="account-select"></select>
-        <button class="btn btn-ghost btn-sm" id="btn-new-student" title="Open a new brokerage account">+ Open Account</button>
+        <button class="btn btn-ghost btn-sm" id="btn-new-student" title="Provision a new account">+ Account</button>
+      </div>
+
+      <div class="account-box" id="student-account-badge">
+        <span class="badge hidden" id="topbar-role-badge">ADMIN</span>
+        <strong id="topbar-user-name">—</strong>
+        <span class="mono muted small" id="topbar-user-acctnum">#—</span>
       </div>
 
       <div class="nav-balance" id="nav-balance">
         <span class="muted">NAV:</span>
         <strong id="header-nav-value">Δ—</strong>
       </div>
+
+      <button type="button" class="btn btn-primary btn-sm" id="btn-welcome-tour" title="Interactive walkthrough of AIX features">Welcome</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-logout" title="Sign out of AIX">Sign Out</button>
     </div>
   </header>
 
   <!-- Primary Navigation Tabs -->
   <nav class="main-nav">
     <button class="nav-tab active" data-view="trade">Markets</button>
+    <button class="nav-tab" data-view="etfs">Index ETFs</button>
     <button class="nav-tab" data-view="bonds">Treasury Bonds</button>
     <button class="nav-tab" data-view="central-bank">Central Bank</button>
     <button class="nav-tab" data-view="dossiers">Company Profiles</button>
     <button class="nav-tab" data-view="interconnections">Sector Map</button>
     <button class="nav-tab" data-view="portfolio">Portfolio</button>
     <a class="nav-tab" id="nav-news-link" href="http://127.0.0.1:8095" target="_blank" rel="noopener" style="text-decoration:none;color:#67e8f9;">0xNews ↗</a>
-    <button class="nav-tab" data-view="teacher" style="opacity:0.75;">Admin</button>
+    <button class="nav-tab hidden" id="nav-tab-admin" data-view="teacher" style="opacity:0.82;">Admin</button>
     <div class="nav-spacer"></div>
     <div class="nav-news-ticker" id="nav-news-ticker">
       <span class="muted">Market Wire:</span>
@@ -355,25 +442,71 @@
       </div>
     </section>
 
+    <!-- VIEW 3B: COLLATERALIZED INDEX & CLUSTER ETFS -->
+    <section id="view-etfs" class="view">
+      <div class="view-header">
+        <div>
+          <h2>Investible Market &amp; Sector Basket ETFs</h2>
+          <p class="muted">Market-wide Composite ETF (0XAI) and 5 related-security cluster ETFs. Share NAV equals the live market cost of underlying constituent securities held 1:1 in the AIX Collateral Vault.</p>
+        </div>
+        <div class="view-actions">
+          <span class="badge" id="etf-cash-avail">Cash: Δ—</span>
+        </div>
+      </div>
+      <div class="etfs-grid" id="etfs-grid"></div>
+    </section>
+
     <!-- VIEW 4: PORTFOLIO & RANKINGS -->
     <section id="view-portfolio" class="view">
       <div class="portfolio-grid">
         <div class="panel">
           <div class="panel-header">
-            <h3>Account Portfolio — <span id="port-student-name">Alice Chen</span></h3>
+            <div>
+              <h3 style="margin:0;">Account Portfolio — <span id="port-student-name">Alice Chen</span></h3>
+              <div class="small muted mono" style="margin-top:3px;">
+                Clearing Account #: <strong id="port-account-number">—</strong>
+                <button type="button" class="btn-mini" id="btn-copy-acct-num" style="margin-left:6px;">Copy #</button>
+              </div>
+            </div>
             <span class="badge" id="port-pnl-badge">+0.00%</span>
           </div>
           <div class="port-kpis" id="port-kpis"></div>
-          <h4 class="section-subhead">Security Holdings (Marked to Market in Δ)</h4>
+          <h4 class="section-subhead">Security &amp; ETF Holdings (Marked to Market in Δ)</h4>
           <div id="port-holdings-table"></div>
         </div>
 
-        <div class="panel">
-          <div class="panel-header">
-            <h3>Top Account Performance</h3>
-            <span class="muted small">Ranked by Net Asset Value (Δ)</span>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Peer-to-Peer Delta (Δ) Transfer</h3>
+              <span class="muted small">Instant clearing by username or 6-digit account #</span>
+            </div>
+            <form id="p2p-transfer-form" class="ticket-form" style="padding:12px 14px;">
+              <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
+                <div class="form-group">
+                  <label for="p2p-recipient-input">Recipient Username or 6-Digit Account #</label>
+                  <input type="text" id="p2p-recipient-input" placeholder="Type username (e.g. bob) or 6-digit #" required />
+                </div>
+                <div class="form-group">
+                  <label for="p2p-amount-input">Amount (Δ)</label>
+                  <input type="number" id="p2p-amount-input" min="0.01" step="0.01" placeholder="250.00" required />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="text" id="p2p-memo-input" placeholder="Optional transfer note / memo" style="flex:1;" />
+                <button type="submit" class="btn btn-primary btn-sm">Send Δ</button>
+              </div>
+            </form>
+            <div id="p2p-history-table" style="padding:0 12px 12px;max-height:200px;overflow-y:auto;"></div>
           </div>
-          <div id="leaderboard-table"></div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Top Account Performance</h3>
+              <span class="muted small">Ranked by Net Asset Value (Δ)</span>
+            </div>
+            <div id="leaderboard-table"></div>
+          </div>
         </div>
       </div>
     </section>
@@ -466,12 +599,54 @@
 
         <div class="panel teacher-admin-panel">
           <div class="panel-header">
-            <h3>Exchange Administration &amp; API Endpoints</h3>
+            <h3>Estimated Total Δ in Circulation Over Time</h3>
+            <span class="muted small">Tracked live across Makers, Takers, Users &amp; Economy Debt</span>
+          </div>
+          <div style="padding:12px 14px;">
+            <canvas id="admin-supply-chart-canvas" width="960" height="220" class="supply-chart-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
+            <h3>Database Backups &amp; Point-in-Time Rollback</h3>
+            <div class="inline-form">
+              <span class="muted small">Auto-backup every 1h · Keeps last 48h</span>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-backup-now">Create Backup Now</button>
+            </div>
+          </div>
+          <div class="schedule-table-wrap" id="backups-table-wrap" style="max-height:240px;padding:10px 12px;"></div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
+            <h3>Admin Fund Transfers &amp; Account Credentials</h3>
+            <span class="muted small">6-digit clearing numbers &amp; role management</span>
+          </div>
+          <div style="padding:12px 14px;display:flex;flex-direction:column;gap:12px;">
+            <form id="admin-transfer-form" class="inline-form" style="align-items:center;">
+              <label class="small muted">From:</label>
+              <select id="admin-transfer-from"></select>
+              <label class="small muted">To:</label>
+              <select id="admin-transfer-to"></select>
+              <input type="number" id="admin-transfer-amount" min="0.01" step="0.01" placeholder="Amount Δ" style="width:120px;" required />
+              <input type="text" id="admin-transfer-memo" placeholder="Memo" style="min-width:140px;" />
+              <button type="submit" class="btn btn-primary btn-sm">Execute Transfer</button>
+            </form>
+            <div class="schedule-table-wrap" id="admin-accounts-table" style="max-height:220px;padding:0;"></div>
+          </div>
+        </div>
+
+        <div class="panel teacher-admin-panel">
+          <div class="panel-header">
+            <h3>Exchange Administration, News AI Key &amp; API Endpoints</h3>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-deepseek-modal">Configure DeepSeek API Key</button>
           </div>
           <div class="admin-flex">
             <form id="teacher-add-student-form" class="inline-form">
-              <input type="text" id="new-stu-id" placeholder="Account ID (e.g. jordan)" required />
+              <input type="text" id="new-stu-id" placeholder="Username (e.g. jordan)" required />
               <input type="text" id="new-stu-name" placeholder="Display Name (e.g. Jordan Lee)" required />
+              <input type="password" id="new-stu-password" placeholder="Assigned Password" required />
               <button type="submit" class="btn btn-primary btn-sm">Create Account (Δ100,000)</button>
             </form>
             <div class="admin-danger" style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -492,15 +667,15 @@
       </div>
     </section>
 
-    <!-- VIEW 6: DELTA TREASURY BONDS -->
+    <!-- VIEW 6: TREASURY BONDS -->
     <section id="view-bonds" class="view">
       <div class="view-header">
         <div>
-          <h2>Delta (Δ) Sovereign Treasury Bonds</h2>
-          <p class="muted">Treasury yields track the benchmark policy rate and sovereign yield curve published by the Central Bank of Delta.</p>
+          <h2>Sovereign Treasury Bonds (Δ)</h2>
+          <p class="muted">Treasury yields track the benchmark policy rate and sovereign yield curve published by the Central Bank.</p>
         </div>
         <div class="view-actions">
-          <button class="btn btn-ghost btn-sm" id="btn-bonds-sync">Refresh Yields</button>
+          <button class="btn btn-ghost btn-sm hidden" id="btn-bonds-sync">Refresh Yields</button>
         </div>
       </div>
 
@@ -509,7 +684,7 @@
       <div class="bonds-layout">
         <div class="panel">
           <div class="panel-header">
-            <h3>Available Delta Treasury Offerings</h3>
+            <h3>Available Treasury Offerings</h3>
             <span class="muted small">Click any series to select for purchase</span>
           </div>
           <div class="bond-offerings-grid" id="bond-offerings-grid"></div>
@@ -517,7 +692,7 @@
 
         <aside class="panel bonds-ticket-panel">
           <div class="panel-header">
-            <h3>Purchase Delta Treasury Bond</h3>
+            <h3>Purchase Treasury Bond</h3>
             <span class="badge" id="bond-ticket-rate-badge">4.25% APY</span>
           </div>
           <form id="bond-buy-form" class="ticket-form">
@@ -539,86 +714,146 @@
               </div>
             </div>
             <div class="ticket-summary" id="bond-payout-preview"></div>
-            <button type="submit" class="btn btn-buy btn-block">Buy Delta Treasury Bond</button>
+            <button type="submit" class="btn btn-buy btn-block">Buy Treasury Bond</button>
           </form>
         </aside>
       </div>
 
       <div class="panel" style="margin-top:12px;">
         <div class="panel-header">
-          <h3>My Delta Treasury Bond Holdings (<span id="my-bonds-count">0</span>)</h3>
+          <h3>My Treasury Bond Holdings (<span id="my-bonds-count">0</span>)</h3>
           <span class="muted small">Secondary MTM value moves inversely with Central Bank yield changes</span>
         </div>
         <div id="my-bonds-table"></div>
       </div>
     </section>
 
-    <!-- VIEW 7: INTEGRATED CENTRAL BANK DASHBOARD -->
+    <!-- VIEW 7: CENTRAL BANK TRANSPARENCY & POLICY PANEL -->
     <section id="view-central-bank" class="view">
       <div class="view-header">
         <div>
-          <h2>Central Bank of Delta — Monetary Policy &amp; Credit</h2>
-          <p class="muted">Official monetary policy releases, benchmark interest rates, circulating Δ estimates, economy debt, and the synchronized 0XAI AI Exchange Index.</p>
+          <h2>Central Bank — Macroeconomic Transparency &amp; Monetary Metrics</h2>
+          <p class="muted">Real-time benchmark interest rates, inflation, yield curve, circulating Δ liquidity estimates, economy debt, and the synchronized 0XAI Index.</p>
         </div>
-        <div class="view-actions">
+        <div class="view-actions hidden" id="cb-admin-actions">
           <button class="btn btn-ghost btn-sm" id="btn-cb-toggle-mode">Summary View</button>
-          <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="http://127.0.0.1:8090" target="_blank" rel="noopener">Central Bank Portal ↗</a>
+          <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="http://127.0.0.1:8090" target="_blank" rel="noopener">Central Bank Console ↗</a>
         </div>
       </div>
 
-      <!-- Synchronized Monetary Supply, Debt & Market & Credit Strip -->
+      <!-- Synchronized Monetary Supply, Debt & Market & Credit Strip (Visible to all for Transparency) -->
       <div class="cb-supply-strip" id="cb-supply-strip"></div>
 
-      <!-- 0XAI AI Exchange Index Fund Investment Bar -->
-      <div class="panel index-fund-bar" id="index-fund-panel" style="margin-bottom:12px;">
-        <div class="panel-header" style="flex-wrap:wrap;gap:10px;">
-          <div>
-            <h3>0XAI — AI Exchange Composite Index Fund</h3>
-            <div class="small muted" id="index-fund-subtitle">Tracks all 20 listed AI companies (Base 1,000) · Synchronized with Central Bank Market &amp; Credit</div>
-          </div>
-          <div class="inline-form">
-            <span class="mono" id="index-fund-live-quote" style="font-weight:700;font-size:15px;">Δ1,000.00</span>
-            <span class="small muted" id="index-fund-user-holding">Holdings: 0 units (Δ0.00)</span>
-            <input type="number" id="index-buy-amount" min="10" step="100" value="5000" style="width:110px;" />
-            <button type="button" class="btn btn-buy btn-sm" id="btn-buy-index">Invest Δ in 0XAI</button>
-            <button type="button" class="btn btn-sell btn-sm" id="btn-sell-index-all">Redeem All 0XAI</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel cb-embed-wrap" id="cb-iframe-panel">
-        <iframe id="cb-dashboard-iframe" src="about:blank" title="Central Bank of Delta Portal"></iframe>
-      </div>
-
-      <div class="panel cb-native-wrap hidden" id="cb-native-panel">
+      <!-- Read-Only Transparency Macro Metrics & Statements (Visible to Normal Users & Admins) -->
+      <div class="panel" id="cb-transparency-panel" style="margin-bottom:12px;">
         <div class="panel-header">
-          <h3>Central Bank of Delta — Policy Overview</h3>
-          <span class="badge" id="cb-native-status">Live</span>
+          <h3>Published Central Bank Indicators &amp; Statements</h3>
+          <span class="badge" id="cb-transparency-badge">Live Telemetry</span>
         </div>
-        <div class="cb-native-body" id="cb-native-body"></div>
+        <div style="padding:14px;" id="cb-transparency-body"></div>
+      </div>
+
+      <!-- Admin-Only Central Bank Interactive Controls & Circulating Delta Chart -->
+      <div id="cb-admin-section" class="hidden">
+        <div class="panel" style="margin-bottom:12px;">
+          <div class="panel-header">
+            <h3>Est. Total Δ in Circulation &amp; Debt History (Admin)</h3>
+            <span class="muted small">Tracked live across market makers, takers &amp; traders</span>
+          </div>
+          <div style="padding:12px 14px;">
+            <canvas id="cb-supply-chart-canvas" width="960" height="210" class="supply-chart-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="panel cb-embed-wrap" id="cb-iframe-panel">
+          <iframe id="cb-dashboard-iframe" src="about:blank" title="Central Bank Console"></iframe>
+        </div>
+
+        <div class="panel cb-native-wrap hidden" id="cb-native-panel">
+          <div class="panel-header">
+            <h3>Central Bank — Policy Control Console</h3>
+            <span class="badge" id="cb-native-status">Live</span>
+          </div>
+          <div class="cb-native-body" id="cb-native-body"></div>
+        </div>
       </div>
     </section>
   </main>
+  </div><!-- /#app-shell -->
 
-  <!-- Open Brokerage Account Modal -->
+  <!-- Open Brokerage Account Modal (Admin) -->
   <div class="modal-backdrop hidden" id="student-modal">
     <div class="modal">
       <div class="modal-header">
-        <h3>Open Brokerage Account</h3>
+        <h3>Provision User Account</h3>
         <button class="btn btn-ghost btn-sm" id="btn-close-modal">✕</button>
       </div>
       <form id="modal-student-form" class="modal-form">
-        <label>Account Handle (alphanumeric)</label>
+        <label>Username (alphanumeric)</label>
         <input type="text" id="modal-stu-id" placeholder="e.g. maya" required />
         <label>Full Name</label>
         <input type="text" id="modal-stu-name" placeholder="e.g. Maya Lin" required />
-        <p class="small muted">Initial funded balance: <strong>Δ100,000.00</strong>.</p>
-        <button type="submit" class="btn btn-primary btn-block">Create Account &amp; Switch</button>
+        <label>Assigned Password</label>
+        <input type="password" id="modal-stu-password" placeholder="At least 4 characters" required />
+        <p class="small muted">Initial funded balance: <strong>Δ100,000.00</strong> + auto-assigned 6-digit clearing number.</p>
+        <button type="submit" class="btn btn-primary btn-block">Create Account &amp; Assign Credentials</button>
       </form>
     </div>
   </div>
 
+  <!-- DeepSeek API Key Dialog Box (Admin) -->
+  <div class="modal-backdrop hidden" id="deepseek-modal">
+    <div class="modal" style="width:430px;">
+      <div class="modal-header">
+        <h3>DeepSeek API Key Configuration</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-deepseek-modal">✕</button>
+      </div>
+      <form id="deepseek-form" class="modal-form">
+        <div class="small muted" id="deepseek-key-status">Checking current DeepSeek configuration...</div>
+        <label for="deepseek-key-input">DeepSeek API Key</label>
+        <input type="password" id="deepseek-key-input" placeholder="sk-..." autocomplete="off" />
+        <label for="deepseek-model-select">Default Rewrite Model</label>
+        <select id="deepseek-model-select">
+          <option value="deepseek-v4-pro">deepseek-v4-pro (Default Editorial Precision)</option>
+          <option value="deepseek-flash">deepseek-flash (Low-Latency High Speed)</option>
+        </select>
+        <p class="small muted">Stored securely on the server and synchronized immediately with 0xNews JIT story revisions.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-deepseek-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save API Key &amp; Sync</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive Welcome Guided Tour Overlay with SVG Arrows -->
+  <div id="welcome-tour-overlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-label="AIX Interactive Walkthrough">
+    <svg id="tour-arrow-svg" class="tour-arrow-svg">
+      <defs>
+        <marker id="tour-arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#38bdf8" />
+        </marker>
+      </defs>
+      <path id="tour-arrow-path" d="" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="6,4" marker-end="url(#tour-arrowhead)" />
+    </svg>
+    <div id="tour-highlight-box" class="tour-highlight-box"></div>
+    <div id="tour-card" class="tour-card panel">
+      <div class="panel-header">
+        <span class="badge" id="tour-step-counter">Step 1 of 10</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-tour-close">✕ Skip Tour</button>
+      </div>
+      <div style="padding:14px;">
+        <h3 id="tour-title" style="margin:0 0 8px;">Welcome to AIX</h3>
+        <p id="tour-desc" class="small muted" style="line-height:1.5;margin:0 0 14px;"></p>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-tour-prev">← Back</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-tour-next">Next →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=13" type="module"></script>
+  <script src="/app.js?v=14" type="module"></script>
 </body>
 </html>

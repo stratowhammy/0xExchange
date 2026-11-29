@@ -448,7 +448,7 @@ export class NewsService {
 
       const context = [
         `Market desks opened the session tracking ${link} (${asset.symbol}) near Δ${asset.initialPrice.toFixed(2)} as traders weighed ${p.dir === 'UP' ? asset.keyCatalysts.toLowerCase() : asset.keyRisks.toLowerCase()}.`,
-        `Speaking on today's outlook, ${npcFull} noted that ${asset.name}'s position in ${asset.sector} makes it a bellwether for portfolios across 0xExchange.`
+        `Speaking on today's outlook, ${npcFull} noted that ${asset.name}'s position in ${asset.sector} makes it a bellwether for portfolios across AIX.`
       ].join('\n\n');
 
       if (arc) {
@@ -918,7 +918,7 @@ export class NewsService {
           : `Earnings Alert: ${target.name} (${target.symbol}) Posts Steep Quarterly Miss`;
       const alertSaved = this.store.insertStory({
         headline: alertHeadline,
-        context: `Read the full Quarterly Report for [${target.name}](${this.bridge.exchangeUrl}/?symbol=${target.symbol}). Traders on 0xExchange are reacting immediately to the earnings surprise.`,
+        context: `Read the full Quarterly Report for [${target.name}](${this.bridge.exchangeUrl}/?symbol=${target.symbol}). Traders on AIX are reacting immediately to the earnings surprise.`,
         summary: `Major quarterly filing from ${target.symbol}.`,
         expectedOutcome: `Elevated trading volume expected around ${target.symbol}.`,
         targetSymbol: target.symbol,

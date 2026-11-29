@@ -1,7 +1,7 @@
 {
   "calendarVersion": "2026.1",
   "title": "The AI Markets Chronicle — 5-Edition Prewritten Release Sequence",
-  "description": "40 interconnected prewritten stories sequenced across 5 Daily Editions (8 stories per edition) covering all 24 securities on 0xExchange, with explicit revision conditions and cross-story dependencies.",
+  "description": "40 interconnected prewritten stories sequenced across 5 Daily Editions (8 stories per edition) covering all 24 securities on AIX, with explicit revision conditions and cross-story dependencies.",
   "stories": [
     {
       "storyKey": "S01",
@@ -43,7 +43,7 @@
       ],
       "headline": "Cleanroom Sensor Alert Slows Wafer Line at Aether Foundry's Hsinchu Plant",
       "summary": "Aether Foundry (ASTR) temporarily slows flagship wafer output for precision recalibration, putting chip designers on edge.",
-      "context": "Engineers at [Aether Foundry Ltd.]({{EXCHANGE_URL}}/?symbol=ASTR) (ASTR) slowed one of the company's flagship lithography bays in Hsinchu early today after an automated vibration sensor flagged microscopic alignment drift during a high-volume AI wafer run.\n\n\"Even a brief pause inside Aether's cleanrooms sends tremors through global chip calendars,\" said Minister Julian Kato, Minister of Commerce at the Ministry of International Trade. Because Aether physically manufactures frontier processors for Vortex Silicon (VRTX), Helios Cloud (HELI), and Photonix (PHOT), buyers across the exchange immediately began checking delivery windows.\n\nCompany spokesperson teams stressed that no silicon batches were lost and Dr. Lin Mei-Hua is overseeing a 48-hour inspection, yet traders on 0xExchange braced for tighter chip availability ahead of the next market close.",
+      "context": "Engineers at [Aether Foundry Ltd.]({{EXCHANGE_URL}}/?symbol=ASTR) (ASTR) slowed one of the company's flagship lithography bays in Hsinchu early today after an automated vibration sensor flagged microscopic alignment drift during a high-volume AI wafer run.\n\n\"Even a brief pause inside Aether's cleanrooms sends tremors through global chip calendars,\" said Minister Julian Kato, Minister of Commerce at the Ministry of International Trade. Because Aether physically manufactures frontier processors for Vortex Silicon (VRTX), Helios Cloud (HELI), and Photonix (PHOT), buyers across the exchange immediately began checking delivery windows.\n\nCompany spokesperson teams stressed that no silicon batches were lost and Dr. Lin Mei-Hua is overseeing a 48-hour inspection, yet traders on AIX braced for tighter chip availability ahead of the next market close.",
       "expectedOutcome": "Hardware buyers may turn cautious on ASTR and major wafer customers while Compute Futures (CMP) firm up."
     },
     {
@@ -86,7 +86,7 @@
       ],
       "headline": "Early Heat Dome Forecast Lifts Grid Energy Futures as Data Centers Lock In Power",
       "summary": "Forecasts of above-normal temperatures across major data-center corridors send bulk electricity contracts (NRG) higher.",
-      "context": "Wholesale power desks bid up [Grid Energy Futures (1 MWh)]({{EXCHANGE_URL}}/?symbol=NRG) (NRG) today after regional grid operators warned that unseasonable heat could coincide with record AI training demand across Virginia and Texas.\n\n\"Electricity is no longer a background utility bill for technology firms—it is the single biggest bottleneck for scaling AI,\" explained Professor Elena Rostova, Leading Economist at OxNet University. Large data-center operators such as Megalith (MGLM) and Helios (HELI) moved quickly to hedge upcoming megawatt-hour deliveries.\n\nTraders noted that sustained strength in NRG tends to squeeze warehouse cloud margins while brightening the outlook for dedicated nuclear power (SMRN), grid-scale batteries (GRDX), and low-power optical chips (PHOT).",
+      "context": "Wholesale power desks bid up [Grid Energy Futures (1 MWh)]({{EXCHANGE_URL}}/?symbol=NRG) (NRG) today after regional grid operators warned that unseasonable heat could coincide with record AI training demand across Virginia and Texas.\n\n\"Electricity is no longer a background utility bill for technology firms—it is the single biggest bottleneck for scaling AI,\" explained Professor Elena Rostova, Leading Economist at 0xNet University. Large data-center operators such as Megalith (MGLM) and Helios (HELI) moved quickly to hedge upcoming megawatt-hour deliveries.\n\nTraders noted that sustained strength in NRG tends to squeeze warehouse cloud margins while brightening the outlook for dedicated nuclear power (SMRN), grid-scale batteries (GRDX), and low-power optical chips (PHOT).",
       "expectedOutcome": "Higher wholesale electricity prices could lift clean-power and grid-balancing shares while pressuring power-heavy cloud landlords."
     },
     {
@@ -165,8 +165,8 @@
           "type": "policy_rate_above",
           "threshold": 5.5,
           "severity": "MEDIUM",
-          "reason": "Delta Central Bank policy rate exceeds 5.5%, raising competition from Treasury Bonds.",
-          "editorialDirective": "Mention that high Delta Treasury yields are giving defensive investors an alternative to Ohm."
+          "reason": "Central Bank policy rate exceeds 5.5%, raising competition from Treasury Bonds.",
+          "editorialDirective": "Mention that high Treasury yields are giving defensive investors an alternative to Ohm."
         }
       ],
       "headline": "Family Offices Add Ohm Allocations as Scarcity Narrative Draws Fresh Bids",
@@ -651,7 +651,7 @@
       ],
       "headline": "Compute Futures Spike as AI Labs Scramble to Lock In Spring Server Time",
       "summary": "Bulk AI compute contracts (CMP) surge as chip delivery delays tighten available high-speed training clusters.",
-      "context": "Trading volume surged on the Chicago and Singapore clearing boards today as [Compute Futures (100 Tensor-Hours)]({{EXCHANGE_URL}}/?symbol=CMP) (CMP) jumped sharply following consecutive chip-scheduling updates from Aether Foundry and Vortex Silicon.\n\n\"Compute Futures act as the fuel gauge for the entire AI economy,\" said Professor Elena Rostova, Leading Economist at OxNet University. \"When server time gets scarce, infrastructure owners gain leverage while heavy AI software labs feel immediate cost pressure.\"\n\nMarket desks watched spillover moves across the board: decentralized GPU network TensorMesh (MESH) and neural-compression specialist QuantaEdge (QBIT) attracted eager buyers, while compute-hungry labs like OmniMind (OMNI) and BioLoom (BIOL) traded cautiously.",
+      "context": "Trading volume surged on the Chicago and Singapore clearing boards today as [Compute Futures (100 Tensor-Hours)]({{EXCHANGE_URL}}/?symbol=CMP) (CMP) jumped sharply following consecutive chip-scheduling updates from Aether Foundry and Vortex Silicon.\n\n\"Compute Futures act as the fuel gauge for the entire AI economy,\" said Professor Elena Rostova, Leading Economist at 0xNet University. \"When server time gets scarce, infrastructure owners gain leverage while heavy AI software labs feel immediate cost pressure.\"\n\nMarket desks watched spillover moves across the board: decentralized GPU network TensorMesh (MESH) and neural-compression specialist QuantaEdge (QBIT) attracted eager buyers, while compute-hungry labs like OmniMind (OMNI) and BioLoom (BIOL) traded cautiously.",
       "expectedOutcome": "Tight CMP contracts are likely to lift efficiency tools and server landlords while squeezing compute-intensive AI labs."
     },
     {
@@ -1025,7 +1025,7 @@
       ],
       "headline": "Cooler Coastal Weather and Fresh Battery Capacity Pull Grid Energy Futures Lower",
       "summary": "Bulk electricity contracts (NRG) retreat as revised weather models ease peak air-conditioning demand.",
-      "context": "Wholesale electricity traders unwound bullish bets in [Grid Energy Futures (1 MWh)]({{EXCHANGE_URL}}/?symbol=NRG) (NRG) today after updated regional forecasts replaced next week's severe heat dome with milder coastal winds.\n\n\"High energy prices tend to cure themselves over time—higher wind output and newly installed battery parks are taking the edge off afternoon grid strain,\" noted Professor Elena Rostova, Leading Economist at OxNet University.\n\nThe dip in NRG offered immediate breathing room to power-hungry data centers like Megalith (MGLM) and Helios (HELI), as well as proof-of-compute Ohm (OHM) miners.",
+      "context": "Wholesale electricity traders unwound bullish bets in [Grid Energy Futures (1 MWh)]({{EXCHANGE_URL}}/?symbol=NRG) (NRG) today after updated regional forecasts replaced next week's severe heat dome with milder coastal winds.\n\n\"High energy prices tend to cure themselves over time—higher wind output and newly installed battery parks are taking the edge off afternoon grid strain,\" noted Professor Elena Rostova, Leading Economist at 0xNet University.\n\nThe dip in NRG offered immediate breathing room to power-hungry data centers like Megalith (MGLM) and Helios (HELI), as well as proof-of-compute Ohm (OHM) miners.",
       "expectedOutcome": "Softer NRG prices should ease cost pressures on MGLM, HELI, and OHM miners."
     },
     {
@@ -1306,7 +1306,7 @@
       ],
       "headline": "Compute Futures Cool as Restored Wafer Output Meets 10x Model Compression Gains",
       "summary": "Compute Futures (CMP) ease off weekly highs, offering cost relief to AI labs and applied software firms.",
-      "context": "After spiking earlier in the week on foundry worries, [Compute Futures (100 Tensor-Hours)]({{EXCHANGE_URL}}/?symbol=CMP) (CMP) retreated smoothly today as traders digested both Aether Foundry's full restart and wider adoption of QuantaEdge's 10x compression tools.\n\n\"Markets are seeing supply expand on one side while clever software trims raw server demand on the other,\" explained Professor Elena Rostova, Leading Economist at OxNet University.\n\nCheaper forward compute rates immediately brightened profit forecasts for AI application makers including BioLoom (BIOL), SynthCode (SYNT), and OmniMind (OMNI).",
+      "context": "After spiking earlier in the week on foundry worries, [Compute Futures (100 Tensor-Hours)]({{EXCHANGE_URL}}/?symbol=CMP) (CMP) retreated smoothly today as traders digested both Aether Foundry's full restart and wider adoption of QuantaEdge's 10x compression tools.\n\n\"Markets are seeing supply expand on one side while clever software trims raw server demand on the other,\" explained Professor Elena Rostova, Leading Economist at 0xNet University.\n\nCheaper forward compute rates immediately brightened profit forecasts for AI application makers including BioLoom (BIOL), SynthCode (SYNT), and OmniMind (OMNI).",
       "expectedOutcome": "Moderating CMP rates relieve margin pressure on AI software labs and biotech simulators."
     },
     {
@@ -1367,13 +1367,13 @@
           "type": "policy_rate_below",
           "threshold": 3.5,
           "severity": "HIGH",
-          "reason": "Delta Central Bank policy rate fell below 3.5%, weakening the 'high Treasury yield' bear case on OHM.",
+          "reason": "Central Bank policy rate fell below 3.5%, weakening the 'high Treasury yield' bear case on OHM.",
           "editorialDirective": "Adjust the bear case away from high Treasury yields and focus on short-term profit-taking after equity markets rallied."
         }
       ],
       "headline": "Risk-On Tech Rally Prompts Mild Profit-Taking in Digital Gold Benchmark Ohm",
       "summary": "Investors rotate a slice of defensive Ohm (OHM) holdings back into rebounding semiconductor and cloud stocks.",
-      "context": "With semiconductor supply worries fading and tech equities rallying, [Ohm]({{EXCHANGE_URL}}/?symbol=OHM) (OHM) saw mild profit-taking today as multi-asset desks rebalanced from defensive digital gold back into growth stocks.\n\n\"When confidence returns to traditional markets and Delta Treasury Bonds offer steady yields, defensive hedges naturally cool off a bit,\" observed Dr. Aris Thorne, Chairman of the Central Reserve.\n\nEven so, long-term network data showed steady accumulation by patient holders, keeping Ohm well within its broader seasonal trading corridor.",
+      "context": "With semiconductor supply worries fading and tech equities rallying, [Ohm]({{EXCHANGE_URL}}/?symbol=OHM) (OHM) saw mild profit-taking today as multi-asset desks rebalanced from defensive digital gold back into growth stocks.\n\n\"When confidence returns to traditional markets and Treasury Bonds offer steady yields, defensive hedges naturally cool off a bit,\" observed Dr. Aris Thorne, Chairman of the Central Reserve.\n\nEven so, long-term network data showed steady accumulation by patient holders, keeping Ohm well within its broader seasonal trading corridor.",
       "expectedOutcome": "Mild rotation may keep OHM choppy near term while equities absorb fresh capital."
     },
     {

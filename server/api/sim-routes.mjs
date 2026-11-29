@@ -1,5 +1,5 @@
 import { formatStep } from '../engine/precision.mjs';
-import { parseRequestParams, sendJson } from './opex-routes.mjs';
+import { parseRequestParams, resolveEffectiveAccountId, sendJson } from './opex-routes.mjs';
 
 function formatUtcForSheets(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
@@ -59,7 +59,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*'
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-28-hours1', time: Date.now() })}\n\n`);
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, uiVersion: '2026-11-29-aix1', time: Date.now() })}\n\n`);
 
       const unsub = exchange.subscribe((evt) => {
         res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
@@ -150,13 +150,49 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       return sendCsv(res, `${cleanSymbol}_${validInterval}_prices.csv`, lines.join('\n') + '\n');
     }
 
+    // ---- Authentication & Account Provisioning ----
+
+    if (method === 'POST' && pathname === '/api/sim/auth/login') {
+      const params = await parseRequestParams(req, urlObj);
+      const resAuth = exchange.auth.login({ username: params.username, password: params.password });
+      return sendJson(res, 200, resAuth);
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/auth/logout') {
+      const token = exchange.auth.extractToken(req);
+      return sendJson(res, 200, exchange.auth.logout(token));
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/auth/me') {
+      const auth = exchange.auth.resolveRequestAuth(req);
+      if (!auth.authenticated) {
+        return sendJson(res, 200, { authenticated: false, account: null });
+      }
+      return sendJson(res, 200, {
+        authenticated: true,
+        account: {
+          id: auth.accountId,
+          displayName: auth.displayName,
+          role: auth.role,
+          accountNumber: auth.accountNumber
+        }
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/auth/register') {
+      return sendJson(res, 403, {
+        error:
+          'Public account creation is disabled. Students receive an assigned username and password from their administrator to limit personal information stored on the server.'
+      });
+    }
+
     if (method === 'GET' && pathname.startsWith('/api/sim/asset/')) {
       const symbol = decodeURIComponent(pathname.slice('/api/sim/asset/'.length));
-      return sendJson(res, 200, exchange.getAssetDossier(symbol, scheduler));
+      return sendJson(res, 200, exchange.getAssetDossier(symbol, scheduler, { includeWeights: false }));
     }
 
     if (method === 'GET' && pathname === '/api/sim/interconnections') {
-      return sendJson(res, 200, exchange.getInterconnectionsGraph());
+      return sendJson(res, 200, exchange.getInterconnectionsGraph({ includeWeights: false }));
     }
 
     if (method === 'GET' && pathname === '/api/sim/accounts') {
@@ -164,18 +200,49 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/accounts') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const portfolio = exchange.registerAccount({
         id: params.id,
-        displayName: params.displayName
+        displayName: params.displayName,
+        password: params.password || null
       });
       return sendJson(res, 201, portfolio);
     }
 
+    if (method === 'POST' && pathname === '/api/sim/admin/accounts') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      const created = exchange.auth.createAccount({
+        id: params.id,
+        displayName: params.displayName,
+        password: params.password,
+        role: params.role || 'STUDENT',
+        initialDelta: params.initialDelta
+      });
+      return sendJson(res, 201, { ok: true, account: created, portfolio: exchange.getPortfolio(created.id) });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/accounts/password') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      return sendJson(res, 200, exchange.auth.resetPassword(params.accountId, params.password));
+    }
+
     if (method === 'GET' && pathname.startsWith('/api/sim/accounts/') && pathname.endsWith('/portfolio')) {
       const parts = pathname.split('/');
-      const accountId = decodeURIComponent(parts[4]);
-      return sendJson(res, 200, exchange.getPortfolio(accountId));
+      const requestedId = decodeURIComponent(parts[4]);
+      const auth = exchange.auth.resolveRequestAuth(req);
+      if (auth.invalidToken) {
+        return sendJson(res, 401, { error: 'Session expired or invalid. Please sign in again.' });
+      }
+      if (auth.authenticated && auth.isStudent && requestedId !== auth.accountId) {
+        return sendJson(res, 403, { error: 'You may only view your own account portfolio.' });
+      }
+      return sendJson(res, 200, exchange.getPortfolio(requestedId));
     }
 
     if (method === 'GET' && pathname === '/api/sim/leaderboard') {
@@ -192,6 +259,8 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'GET' && pathname === '/api/sim/teacher/scenarios') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       return sendJson(res, 200, exchange.scenarios);
     }
 
@@ -210,12 +279,16 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname.startsWith('/api/sim/teacher/scenarios/')) {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const id = decodeURIComponent(pathname.slice('/api/sim/teacher/scenarios/'.length));
       const result = exchange.triggerScenario(id);
       return sendJson(res, 200, result);
     }
 
     if (method === 'POST' && pathname === '/api/sim/teacher/tick') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const result = params.symbol
         ? scheduler.triggerSymbolNow(params.symbol)
@@ -224,6 +297,8 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/teacher/speed') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       if (params.speedMultiplier !== undefined) {
         scheduler.setSpeed(Number(params.speedMultiplier));
@@ -247,13 +322,17 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'GET' && pathname === '/api/sim/market-hours') {
       const status = exchange.marketHours.getStatus();
+      const auth = exchange.auth.resolveRequestAuth(req);
+      const acctFilter = auth.authenticated && auth.isStudent ? auth.accountId : null;
       return sendJson(res, 200, {
         ...status,
-        recentOrders: exchange.store.getRecentAfterHoursOrders(40)
+        recentOrders: exchange.store.getRecentAfterHoursOrders(40, acctFilter)
       });
     }
 
     if (method === 'POST' && pathname === '/api/sim/market-hours') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const status = exchange.marketHours.setMode(params.mode);
       const schedule = scheduler.getSchedule();
@@ -266,6 +345,8 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/market-hours/drain-now') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const drained = exchange.marketHours.drainAllNow();
       return sendJson(res, 200, {
         ok: true,
@@ -275,7 +356,12 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'GET' && pathname === '/api/sim/backorders') {
-      const accountId = urlObj.searchParams.get('accountId') || null;
+      const auth = exchange.auth.resolveRequestAuth(req);
+      if (auth.invalidToken) {
+        return sendJson(res, 401, { error: 'Session expired or invalid.' });
+      }
+      const accountId =
+        auth.authenticated && auth.isStudent ? auth.accountId : urlObj.searchParams.get('accountId') || null;
       const limit = Number(urlObj.searchParams.get('limit') || 100);
       return sendJson(res, 200, {
         counts: exchange.store.getAfterHoursQueueCounts(),
@@ -285,7 +371,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'POST' && pathname === '/api/sim/backorders/cancel') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = req.headers['x-account-id'] || params.accountId || null;
+      const accountId = resolveEffectiveAccountId(req, params, exchange, null);
       const cancelled = exchange.store.cancelAfterHoursOrder(Number(params.queueId), accountId);
       if (!cancelled) {
         return sendJson(res, 404, { error: `Queued order #${params.queueId} not found or already processed` });
@@ -295,8 +381,208 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       return sendJson(res, 200, { ok: true, order: cancelled, queue: counts });
     }
 
+    if (method === 'GET' && pathname === '/api/sim/etfs') {
+      const accountId = resolveEffectiveAccountId(req, {}, exchange);
+      return sendJson(res, 200, {
+        etfs: exchange.etfs.getAllEtfs(accountId),
+        aiIndex: exchange.getAiExchangeIndex()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/etfs/buy') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
+      const etfSymbol = String(params.etfSymbol || params.symbol || '0XAI').trim().toUpperCase();
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'ETF_BUY',
+            symbol: etfSymbol,
+            payload: { etfSymbol, amountDelta: Number(params.amountDelta) }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
+      return sendJson(res, 201, exchange.etfs.buyEtf({ accountId, etfSymbol, amountDelta: Number(params.amountDelta) }));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/etfs/sell') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
+      const etfSymbol = String(params.etfSymbol || params.symbol || '0XAI').trim().toUpperCase();
+      if (exchange.marketHours) {
+        const gate = exchange.marketHours.checkOrderGate();
+        if (gate.action === 'REJECT_CUTOFF') {
+          return sendJson(res, 423, { error: gate.error, phase: gate.status.phase, marketHours: gate.status });
+        }
+        if (gate.action === 'QUEUE_BACKORDER') {
+          const queuedRes = exchange.marketHours.enqueueBackOrder({
+            accountId,
+            orderKind: 'ETF_SELL',
+            symbol: etfSymbol,
+            payload: { etfSymbol, shares: Number(params.shares) }
+          });
+          return sendJson(res, 202, queuedRes);
+        }
+      }
+      return sendJson(res, 200, exchange.etfs.sellEtf({ accountId, etfSymbol, shares: Number(params.shares) }));
+    }
+
+    // ---- Peer-to-Peer Fund Transfers ----
+
+    if (method === 'GET' && pathname === '/api/sim/transfers') {
+      const auth = exchange.auth.resolveRequestAuth(req);
+      if (auth.invalidToken) {
+        return sendJson(res, 401, { error: 'Session expired or invalid.' });
+      }
+      const wantAll = urlObj.searchParams.get('all') === '1';
+      if (wantAll && auth.isAdmin) {
+        return sendJson(res, 200, exchange.store.getAllP2PTransfers(100));
+      }
+      const accountId = resolveEffectiveAccountId(req, {}, exchange);
+      return sendJson(res, 200, exchange.store.getP2PTransfersForAccount(accountId, 50));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/transfers') {
+      const params = await parseRequestParams(req, urlObj);
+      const fromAccountId = resolveEffectiveAccountId(req, params, exchange);
+      const result = exchange.transferFunds({
+        fromAccountId,
+        toIdentifier: params.toIdentifier || params.to || params.recipient,
+        amountDelta: Number(params.amountDelta),
+        memo: params.memo || '',
+        initiatedBy: fromAccountId,
+        allowCentralReserve: false
+      });
+      return sendJson(res, 201, result);
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/transfers') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      const result = exchange.transferFunds({
+        fromAccountId: params.fromAccountId || 'CENTRAL_RESERVE',
+        toIdentifier: params.toIdentifier || params.toAccountId,
+        amountDelta: Number(params.amountDelta),
+        memo: params.memo || 'Admin transfer',
+        initiatedBy: 'admin',
+        allowCentralReserve: true
+      });
+      return sendJson(res, 201, result);
+    }
+
+    // ---- Admin DeepSeek API Key Dialog Proxy ----
+
+    if (method === 'GET' && pathname === '/api/sim/admin/deepseek') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+      try {
+        const nr = await fetch(`${newsUrl}/api/admin/deepseek`, { signal: AbortSignal.timeout(2000) });
+        if (nr.ok) {
+          return sendJson(res, 200, await nr.json());
+        }
+      } catch {
+        // Fallback to local saved settings
+      }
+      const savedKey = exchange.store.getSetting('deepseek_api_key', '');
+      const savedModel = exchange.store.getSetting('deepseek_model', 'deepseek-v4-pro');
+      return sendJson(res, 200, {
+        model: savedModel,
+        hasApiKey: Boolean(savedKey),
+        maskedApiKey: savedKey ? `${savedKey.slice(0, 4)}...${savedKey.slice(-4)}` : null,
+        offlineFallback: true
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/deepseek') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      if (params.apiKey !== undefined && params.apiKey !== null && String(params.apiKey).trim() !== '') {
+        exchange.store.setSetting('deepseek_api_key', String(params.apiKey).trim());
+      }
+      if (params.model) {
+        exchange.store.setSetting('deepseek_model', String(params.model).trim());
+      }
+      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+      try {
+        const nr = await fetch(`${newsUrl}/api/admin/deepseek`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(2500),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: params.model, apiKey: params.apiKey })
+        });
+        if (nr.ok) {
+          return sendJson(res, 200, { ok: true, syncedToNews: true, ...(await nr.json()) });
+        }
+      } catch {
+        // 0xNews unreachable; stored locally
+      }
+      const savedKey = exchange.store.getSetting('deepseek_api_key', '');
+      return sendJson(res, 200, {
+        ok: true,
+        syncedToNews: false,
+        model: exchange.store.getSetting('deepseek_model', 'deepseek-v4-pro'),
+        hasApiKey: Boolean(savedKey),
+        maskedApiKey: savedKey ? `${savedKey.slice(0, 4)}...${savedKey.slice(-4)}` : null
+      });
+    }
+
+    // ---- Admin Monetary Supply Time-Series & Hourly Backups ----
+
+    if (method === 'GET' && pathname === '/api/sim/admin/monetary-history') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const limit = Number(urlObj.searchParams.get('limit') || 240);
+      return sendJson(res, 200, {
+        current: exchange.bonds.getMonetarySupplyMetrics(),
+        history: exchange.store.getMonetarySupplyHistory(limit)
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/admin/backups') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      return sendJson(res, 200, {
+        enabled: exchange.backups.isEnabled(),
+        retentionHours: 48,
+        intervalMinutes: 60,
+        backups: exchange.backups.listBackups()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/backups') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const backup = exchange.backups.createBackup({ reason: 'manual' });
+      return sendJson(res, 201, {
+        ok: true,
+        backup,
+        backups: exchange.backups.listBackups()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/backups/restore') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      const resRestore = exchange.backups.restoreBackup(params.filename, scheduler);
+      return sendJson(res, 200, {
+        ...resRestore,
+        overview: exchange.getOverview(scheduler),
+        backups: exchange.backups.listBackups()
+      });
+    }
+
     if (method === 'GET' && pathname === '/api/sim/index') {
-      const accountId = req.headers['x-account-id'] || urlObj.searchParams.get('accountId') || 'alice';
+      const accountId = resolveEffectiveAccountId(req, {}, exchange);
       const idx = exchange.getAiExchangeIndex();
       let holding = null;
       try {
@@ -309,7 +595,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'POST' && pathname === '/api/sim/index/buy') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
         if (gate.action === 'REJECT_CUTOFF') {
@@ -330,7 +616,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'POST' && pathname === '/api/sim/index/sell') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
         if (gate.action === 'REJECT_CUTOFF') {
@@ -354,7 +640,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'GET' && pathname === '/api/sim/margin/positions') {
-      const accountId = req.headers['x-account-id'] || urlObj.searchParams.get('accountId') || 'alice';
+      const accountId = resolveEffectiveAccountId(req, {}, exchange);
       return sendJson(res, 200, exchange.margin.getPortfolioMargin(accountId));
     }
 
@@ -370,7 +656,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'POST' && pathname === '/api/sim/margin/open') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
         if (gate.action === 'REJECT_CUTOFF') {
@@ -402,7 +688,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
 
     if (method === 'POST' && pathname === '/api/sim/margin/close') {
       const params = await parseRequestParams(req, urlObj);
-      const accountId = req.headers['x-account-id'] || params.accountId || 'alice';
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
         if (gate.action === 'REJECT_CUTOFF') {
@@ -427,6 +713,8 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/teacher/reset') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
       const overview = exchange.resetSimulation();
       scheduler._initSlots(Date.now());
       return sendJson(res, 200, { ok: true, overview, schedule: scheduler.getSchedule() });
