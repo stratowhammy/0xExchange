@@ -63,6 +63,7 @@ function serveStaticFile(res, reqPath) {
 
 export async function createServer({
   dbPath = path.join(rootDir, 'data', 'exchange.db'),
+  host = process.env.HOST || '0.0.0.0',
   port = Number(process.env.PORT || 8080),
   startScheduler = true,
   speedMultiplier = Number(process.env.SIM_SPEED || 1),
@@ -177,18 +178,21 @@ export async function createServer({
   });
 
   await new Promise((resolve) => {
-    server.listen(port, '127.0.0.1', resolve);
+    server.listen(port, host, resolve);
   });
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  const boundHost = typeof addr === 'object' && addr ? addr.address : host;
 
   return {
     server,
     exchange,
     scheduler,
+    host: boundHost,
     port: actualPort,
     url: `http://127.0.0.1:${actualPort}`,
+    listenUrl: `http://${boundHost}:${actualPort}`,
     async close() {
       if (cbInterval) clearInterval(cbInterval);
       clearInterval(autopilotInterval);
@@ -202,8 +206,8 @@ export async function createServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createServer()
-    .then(({ url, exchange, scheduler }) => {
-      console.log(`0xNet AI Securities Exchange (OPEX Simulator) running at ${url}`);
+    .then(({ listenUrl, exchange, scheduler }) => {
+      console.log(`0xNet AI Securities Exchange (OPEX Simulator) running at ${listenUrl}`);
       console.log(`  - Constant Fiat: 1 ${exchange.fiat.symbol} = 1.00 ${exchange.fiat.symbol}`);
       console.log(`  - Tradable Markets: ${exchange.getAllSymbols().length}`);
       console.log(

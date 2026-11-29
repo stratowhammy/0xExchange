@@ -63,6 +63,7 @@ function serveStatic(res, reqPath) {
 
 export async function createNewsServer({
   dbPath = path.join(rootDir, 'data', 'news-engine.db'),
+  host = process.env.HOST || '0.0.0.0',
   port = Number(process.env.NEWS_PORT || 8095),
   exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
   newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8095)}`,
@@ -308,16 +309,19 @@ export async function createNewsServer({
     }
   });
 
-  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(port, host, resolve));
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  const boundHost = typeof addr === 'object' && addr ? addr.address : host;
   newsService.bridge.newsBaseUrl = `http://127.0.0.1:${actualPort}`;
 
   return {
     server,
     newsService,
+    host: boundHost,
     port: actualPort,
     url: `http://127.0.0.1:${actualPort}`,
+    listenUrl: `http://${boundHost}:${actualPort}`,
     async close() {
       newsService.close();
       await new Promise((resolve) => server.close(resolve));
@@ -327,8 +331,8 @@ export async function createNewsServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createNewsServer()
-    .then(({ url, newsService }) => {
-      console.log(`0xNews Engine (Separate Newspaper & Market Impact Server) running at ${url}`);
+    .then(({ listenUrl, newsService }) => {
+      console.log(`0xNews Engine (Separate Newspaper & Market Impact Server) running at ${listenUrl}`);
       console.log(`  - Connected 0xExchange Target: ${newsService.bridge.exchangeUrl}`);
       console.log(`  - Seeded Stories: ${newsService.store.countStories()}`);
       console.log(`  - Prewritten Queue: ${newsService.getQueueSummary().queued}/${newsService.getQueueSummary().total} queued`);

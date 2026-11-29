@@ -1910,9 +1910,25 @@ function updateBondPayoutPreview() {
   `;
 }
 
+function resolveCompanionUrl(rawUrl, fallbackPort) {
+  const host = window.location.hostname || '127.0.0.1';
+  const proto = window.location.protocol || 'http:';
+  if (!rawUrl) return `${proto}//${host}:${fallbackPort}`;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+      parsed.hostname = host;
+      return parsed.origin;
+    }
+    return parsed.origin;
+  } catch {
+    return `${proto}//${host}:${fallbackPort}`;
+  }
+}
+
 function renderCentralBankView() {
   const cb = state.centralBank;
-  const deltaCbUrl = cb?.deltaCbUrl || 'http://127.0.0.1:8090';
+  const deltaCbUrl = resolveCompanionUrl(cb?.deltaCbUrl, 8090);
   $('btn-cb-open-standalone').href = deltaCbUrl;
 
   const supplyStrip = $('cb-supply-strip');
@@ -2636,6 +2652,10 @@ setInterval(() => {
 }, 1000);
 
 async function init() {
+  const newsLink = $('nav-news-link');
+  if (newsLink) {
+    newsLink.href = resolveCompanionUrl(null, 8095);
+  }
   const urlParams = new URLSearchParams(window.location.search);
   const requestedSymbol = urlParams.get('symbol') || urlParams.get('search');
   if (requestedSymbol) {

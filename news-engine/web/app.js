@@ -149,7 +149,17 @@ function renderHeader() {
   $('exchange-conn-text').textContent = state.status.exchangeConnected
     ? `Markets Live · ${state.status.markets.length} Listings`
     : 'Markets Offline';
-  $('link-exchange-home').href = state.status.exchangeUrl;
+  let exUrl = state.status.exchangeUrl;
+  try {
+    const parsed = new URL(exUrl);
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+      parsed.hostname = window.location.hostname || '127.0.0.1';
+      exUrl = parsed.origin;
+    }
+  } catch {
+    // keep raw url
+  }
+  $('link-exchange-home').href = exUrl;
 
   if (state.stories.length > 0) {
     $('wire-headline').textContent = `${state.stories[0].outlet} — ${formatPublicHeadline(state.stories[0].headline)}`;
