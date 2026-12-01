@@ -129,12 +129,64 @@ export class MarginManager {
     };
   }
 
-  openPosition({ accountId = 'alice', symbol, side, leverage, quantity, timestamp = Date.now() }) {
+  _parseOptionalPrice(value, pricePrecision, label) {
+    if (value === null || value === undefined || value === '') return null;
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) {
+      throw new Error(`${label} must be a positive number`);
+    }
+    return roundToStep(num, pricePrecision);
+  }
+
+  _validateStopsForSide({ side, entryPrice, liquidationPrice, takeProfitPrice, stopLossPrice }) {
+    if (side === 'LONG') {
+      if (takeProfitPrice !== null && takeProfitPrice <= entryPrice) {
+        throw new Error(`Limit sell (take-profit) price (Δ${takeProfitPrice}) must be above entry price (Δ${entryPrice})`);
+      }
+      if (stopLossPrice !== null && stopLossPrice >= entryPrice) {
+        throw new Error(`Stop-loss price (Δ${stopLossPrice}) must be below entry price (Δ${entryPrice})`);
+      }
+      if (stopLossPrice !== null && liquidationPrice && stopLossPrice <= liquidationPrice) {
+        throw new Error(`Stop-loss price (Δ${stopLossPrice}) must be above est. liquidation price (Δ${liquidationPrice})`);
+      }
+    } else if (side === 'SHORT') {
+      if (takeProfitPrice !== null && takeProfitPrice >= entryPrice) {
+        throw new Error(`Limit cover (take-profit) price (Δ${takeProfitPrice}) must be below entry price (Δ${entryPrice})`);
+      }
+      if (stopLossPrice !== null && stopLossPrice <= entryPrice) {
+        throw new Error(`Stop-loss price (Δ${stopLossPrice}) must be above entry price (Δ${entryPrice})`);
+      }
+      if (stopLossPrice !== null && liquidationPrice && stopLossPrice >= liquidationPrice) {
+        throw new Error(`Stop-loss price (Δ${stopLossPrice}) must be below est. liquidation price (Δ${liquidationPrice})`);
+      }
+    }
+  }
+
+  openPosition({
+    accountId = 'alice',
+    symbol,
+    side,
+    leverage,
+    quantity,
+    takeProfitPrice = null,
+    stopLossPrice = null,
+    timestamp = Date.now()
+  }) {
     const account = this.store.getAccount(accountId);
     if (!account) throw new Error(`Unknown account: ${accountId}`);
 
     const preview = this.previewPosition({ symbol, side, leverage, quantity });
     const asset = this.exchange.assets.get(preview.symbol);
+    const tp = this._parseOptionalPrice(takeProfitPrice, asset.pricePrecision, 'Take-profit limit price');
+    const sl = this._parseOptionalPrice(stopLossPrice, asset.pricePrecision, 'Stop-loss price');
+    this._validateStopsForSide({
+      side: preview.side,
+      entryPrice: preview.entryPrice,
+      liquidationPrice: preview.liquidationPrice,
+      takeProfitPrice: tp,
+      stopLossPrice: sl
+    });
+
     const fiatSym = this.exchange.fiat.symbol;
     const cashBal = this.exchange._getBalance(accountId, fiatSym);
 
@@ -192,7 +244,9 @@ export class MarginManager {
       accruedInterestDelta: 0,
       lastInterestAt: timestamp,
       status: 'OPEN',
-      openedAt: timestamp
+      openedAt: timestamp,
+      takeProfitPrice: tp,
+      stopLossPrice: sl
     });
 
     const valued = this.valuatePosition(saved, timestamp);
@@ -267,10 +321,11 @@ export class MarginManager {
     };
   }
 
-  closePosition({ accountId = 'alice', positionId, now = Date.now(), forcedLiquidation = false }) {
+  closePosition({ accountId = 'alice', positionId, now = Date.now(), forcedLiquidation = false, closeReason = null }) {
     const pos = this.store.getMarginPosition(positionId);
     if (!pos) throw new Error(`Unknown margin position: ${positionId}`);
-    if (!forcedLiquidation && pos.accountId !== accountId && accountId !== 'TEACHER') {
+    const isSystemTrigger = forcedLiquidation || closeReason === 'TAKE_PROFIT' || closeReason === 'STOP_LOSS';
+    if (!isSystemTrigger && pos.accountId !== accountId && accountId !== 'TEACHER') {
       throw new Error(`Position ${positionId} does not belong to account ${accountId}`);
     }
     if (pos.status !== 'OPEN') {
@@ -279,7 +334,13 @@ export class MarginManager {
 
     const valued = this.valuatePosition(pos, now);
     const closePrice = valued.markPrice;
-    const status = forcedLiquidation ? 'LIQUIDATED' : 'CLOSED';
+    const status = forcedLiquidation
+      ? 'LIQUIDATED'
+      : closeReason === 'TAKE_PROFIT'
+        ? 'CLOSED_TP'
+        : closeReason === 'STOP_LOSS'
+          ? 'CLOSED_SL'
+          : 'CLOSED';
     const returnedEquity = roundToStep(Math.max(0, valued.netEquityDelta), 0.01);
     const realizedPnlDelta = roundToStep(returnedEquity - pos.collateralDelta, 0.01);
 
@@ -304,13 +365,19 @@ export class MarginManager {
       closedAt: now
     });
 
-    if (forcedLiquidation) {
+    if (isSystemTrigger) {
       const acct = this.store.getAccount(pos.accountId);
+      const label = forcedLiquidation
+        ? 'Margin Liquidation'
+        : closeReason === 'TAKE_PROFIT'
+          ? 'Margin Take-Profit'
+          : 'Margin Stop-Loss';
+      const eventType = forcedLiquidation ? 'LIQUIDATION' : closeReason;
       this.store.insertEvent({
-        eventType: 'LIQUIDATION',
+        eventType,
         symbol: pos.symbol,
-        headline: `Margin Liquidation: ${acct?.displayName || pos.accountId} ${pos.side} ${pos.leverage}x ${pos.symbol} closed @ ${fiatSym}${closePrice}`,
-        details: { positionId: pos.positionId, side: pos.side, leverage: pos.leverage, closePrice, realizedPnlDelta },
+        headline: `${label}: ${acct?.displayName || pos.accountId} ${pos.side} ${pos.leverage}x ${pos.symbol} closed @ ${fiatSym}${closePrice}`,
+        details: { positionId: pos.positionId, side: pos.side, leverage: pos.leverage, closePrice, realizedPnlDelta, status },
         timestamp: now
       });
     }
@@ -331,10 +398,40 @@ export class MarginManager {
     };
   }
 
+  updatePositionStops({ accountId = 'alice', positionId, takeProfitPrice = null, stopLossPrice = null, now = Date.now() }) {
+    const pos = this.store.getMarginPosition(positionId);
+    if (!pos) throw new Error(`Unknown margin position: ${positionId}`);
+    if (pos.accountId !== accountId && accountId !== 'TEACHER') {
+      throw new Error(`Position ${positionId} does not belong to account ${accountId}`);
+    }
+    if (pos.status !== 'OPEN') {
+      throw new Error(`Position ${positionId} is already ${pos.status}`);
+    }
+    const asset = this.exchange.assets.get(pos.symbol);
+    const v = this.valuatePosition(pos, now);
+    const tp = this._parseOptionalPrice(takeProfitPrice, asset?.pricePrecision || 0.01, 'Take-profit limit price');
+    const sl = this._parseOptionalPrice(stopLossPrice, asset?.pricePrecision || 0.01, 'Stop-loss price');
+    this._validateStopsForSide({
+      side: pos.side,
+      entryPrice: v.markPrice,
+      liquidationPrice: v.liquidationPrice,
+      takeProfitPrice: tp,
+      stopLossPrice: sl
+    });
+    const updated = this.store.updateMarginPosition({
+      ...pos,
+      takeProfitPrice: tp,
+      stopLossPrice: sl
+    });
+    const valued = this.valuatePosition(updated, now);
+    this.exchange._emit('margin', { action: 'UPDATE_STOPS', accountId: pos.accountId, position: valued });
+    return { ok: true, position: valued, portfolio: this.exchange.getPortfolio(pos.accountId) };
+  }
+
   checkLiquidations(symbol = null, now = Date.now()) {
     if (this._checkingLiquidations) return [];
     this._checkingLiquidations = true;
-    const liquidated = [];
+    const closed = [];
     try {
       const openPositions = this.store.getOpenMarginPositions(symbol);
       for (const pos of openPositions) {
@@ -344,7 +441,7 @@ export class MarginManager {
         const maintenanceFloor = pos.notionalDelta * pos.maintenanceMarginRatio;
         const hitEquity = v.netEquityDelta <= maintenanceFloor;
         if (hitLong || hitShort || hitEquity) {
-          liquidated.push(
+          closed.push(
             this.closePosition({
               accountId: pos.accountId,
               positionId: pos.positionId,
@@ -352,12 +449,42 @@ export class MarginManager {
               forcedLiquidation: true
             })
           );
+          continue;
+        }
+        const hitSl =
+          pos.stopLossPrice !== null &&
+          ((pos.side === 'LONG' && v.markPrice <= pos.stopLossPrice) ||
+            (pos.side === 'SHORT' && v.markPrice >= pos.stopLossPrice));
+        if (hitSl) {
+          closed.push(
+            this.closePosition({
+              accountId: pos.accountId,
+              positionId: pos.positionId,
+              now,
+              closeReason: 'STOP_LOSS'
+            })
+          );
+          continue;
+        }
+        const hitTp =
+          pos.takeProfitPrice !== null &&
+          ((pos.side === 'LONG' && v.markPrice >= pos.takeProfitPrice) ||
+            (pos.side === 'SHORT' && v.markPrice <= pos.takeProfitPrice));
+        if (hitTp) {
+          closed.push(
+            this.closePosition({
+              accountId: pos.accountId,
+              positionId: pos.positionId,
+              now,
+              closeReason: 'TAKE_PROFIT'
+            })
+          );
         }
       }
     } finally {
       this._checkingLiquidations = false;
     }
-    return liquidated;
+    return closed;
   }
 
   getPortfolioMargin(accountId, now = Date.now()) {

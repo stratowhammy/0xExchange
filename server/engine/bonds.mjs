@@ -150,6 +150,13 @@ export class TreasuryBondManager {
     const prev = this._ensureInitialPolicy();
     const mode = cfg.mode || 'MODERATE';
 
+    const taylorTarget =
+      2.0 +
+      prev.inflationCpi +
+      0.5 * (prev.inflationCpi - 2.0) +
+      0.4 * (prev.gdpGrowth - 2.3) -
+      0.5 * Math.max(0, prev.unemploymentRate - 4.5);
+
     let rateDeltaBps = 0;
     let inflationShift = 0;
     let gdpShift = 0;
@@ -158,83 +165,91 @@ export class TreasuryBondManager {
     let fxShift = 0;
     let qtQeLabel = 'Hold Balance Sheet';
     let equityPulsePct = 0;
+    let nextPolicyRate;
 
     if (mode === 'HAWKISH') {
+      const hawkTarget = clamp(taylorTarget + 2.25 + Math.max(0, (prev.inflationCpi - 2.5) * 0.75), 4.5, 12.0);
       if (prev.inflationCpi > 3.5) {
         rateDeltaBps = 75;
         inflationShift = -0.55;
-        gdpShift = -0.30;
-        unempShift = 0.18;
+        gdpShift = -0.30 + 0.08 * (1.0 - prev.gdpGrowth);
+        unempShift = 0.15 + 0.06 * (5.8 - prev.unemploymentRate);
         qtQeLabel = 'Aggressive QT (-Δ200B)';
         equityPulsePct = -1.4;
       } else if (prev.inflationCpi > 2.2) {
         rateDeltaBps = 50;
         inflationShift = -0.38;
-        gdpShift = -0.22;
-        unempShift = 0.12;
+        gdpShift = -0.18 + 0.08 * (1.2 - prev.gdpGrowth);
+        unempShift = 0.09 + 0.06 * (5.5 - prev.unemploymentRate);
         qtQeLabel = 'Strong QT (-Δ140B)';
         equityPulsePct = -0.9;
+      } else if (prev.policyRate < hawkTarget - 0.25) {
+        rateDeltaBps = 25;
+        inflationShift = -0.12;
+        gdpShift = -0.06 + 0.08 * (1.6 - prev.gdpGrowth);
+        unempShift = 0.03 + 0.06 * (5.0 - prev.unemploymentRate);
+        qtQeLabel = 'Restrictive QT (-Δ90B)';
+        equityPulsePct = -0.35;
       } else {
         rateDeltaBps = 0;
-        inflationShift = -0.10;
-        gdpShift = -0.05;
-        unempShift = 0.04;
+        inflationShift = -0.05;
+        gdpShift = 0.08 * (1.8 - prev.gdpGrowth);
+        unempShift = 0.06 * (4.8 - prev.unemploymentRate);
         qtQeLabel = 'Restrictive Hold + QT (-Δ60B)';
-        equityPulsePct = -0.25;
+        equityPulsePct = -0.20;
       }
       credShift = 1.2;
       fxShift = 0.8;
+      nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 12.0);
     } else if (mode === 'MODERATE') {
-      if (prev.inflationCpi > 3.0) {
-        rateDeltaBps = 25;
-        inflationShift = -0.22;
-        gdpShift = -0.08;
-        unempShift = 0.05;
-        qtQeLabel = 'Measured QT (-Δ75B)';
-        equityPulsePct = -0.35;
-      } else if (prev.inflationCpi > 2.15) {
-        rateDeltaBps = 15;
-        inflationShift = -0.14;
-        gdpShift = -0.03;
-        unempShift = 0.02;
-        qtQeLabel = 'Gradual QT (-Δ40B)';
-        equityPulsePct = -0.15;
-      } else if (prev.inflationCpi < 1.75) {
+      const modTarget = clamp(taylorTarget, 2.0, 6.25);
+      const rateGap = modTarget - prev.policyRate;
+      if (prev.policyRate > modTarget + 0.25) {
+        rateDeltaBps = prev.policyRate - modTarget >= 0.75 ? -25 : -15;
+        qtQeLabel = 'Normalizing Rate Cut · Balanced Runoff';
+        equityPulsePct = 0.25;
+      } else if (rateGap > 0.25 && prev.inflationCpi > 2.25) {
+        rateDeltaBps = prev.inflationCpi > 3.2 ? 25 : 15;
+        qtQeLabel = prev.inflationCpi > 3.2 ? 'Measured QT (-Δ75B)' : 'Gradual QT (-Δ40B)';
+        equityPulsePct = prev.inflationCpi > 3.2 ? -0.30 : -0.15;
+      } else if (prev.inflationCpi < 1.75 && prev.policyRate > 2.0) {
         rateDeltaBps = -15;
-        inflationShift = 0.12;
-        gdpShift = 0.10;
-        unempShift = -0.04;
-        qtQeLabel = 'Neutral Hold';
-        equityPulsePct = 0.35;
+        qtQeLabel = 'Neutral Accommodative Hold';
+        equityPulsePct = 0.25;
       } else {
         rateDeltaBps = 0;
-        inflationShift = -0.03;
-        gdpShift = 0.04;
-        unempShift = 0;
-        qtQeLabel = 'Balanced Runoff (-Δ20B)';
-        equityPulsePct = 0.10;
+        qtQeLabel = 'Balanced Hold (-Δ20B)';
+        equityPulsePct = 0.05;
       }
-      credShift = 0.6;
-      fxShift = 0.2;
+      nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 12.0);
+      if (rateDeltaBps > 0) {
+        nextPolicyRate = Math.min(6.25, nextPolicyRate);
+      }
+      const realRateGap = (nextPolicyRate - prev.inflationCpi) - 2.0;
+      inflationShift = clamp(-0.08 * realRateGap - 0.14 * (prev.inflationCpi - 2.0), -0.28, 0.18);
+      gdpShift = clamp(-0.06 * realRateGap + 0.14 * (2.3 - prev.gdpGrowth), -0.25, 0.25);
+      unempShift = clamp(0.04 * realRateGap + 0.14 * (4.2 - prev.unemploymentRate), -0.20, 0.20);
+      credShift = 0.5;
+      fxShift = 0.15;
     } else {
       // DOVISH — prioritize market growth at the cost of inflation
       rateDeltaBps = prev.policyRate > 1.25 ? -50 : prev.policyRate > 0.50 ? -25 : 0;
       inflationShift = 0.42;
-      gdpShift = 0.30;
-      unempShift = -0.12;
+      gdpShift = 0.25 + 0.08 * (4.2 - prev.gdpGrowth);
+      unempShift = -0.10 + 0.06 * (3.2 - prev.unemploymentRate);
       credShift = -1.0;
       fxShift = -0.9;
       qtQeLabel = 'Expansionary QE (+Δ180B)';
       equityPulsePct = 1.45;
+      nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 12.0);
     }
 
     const aiIdx = this.exchange.getAiExchangeIndex();
     const idxDevPct = Number(aiIdx?.changeFromBasePct || 0);
-    // Bake 0XAI Composite Index wealth-effect feedback into macro drift
-    const idxCpiFeedback = clamp(idxDevPct * 0.015, -0.35, 0.35);
-    const idxGdpFeedback = clamp(idxDevPct * 0.02, -0.45, 0.45);
+    // Bake 0XAI Composite Index wealth-effect feedback into macro drift gently
+    const idxCpiFeedback = clamp(idxDevPct * 0.004, -0.08, 0.08);
+    const idxGdpFeedback = clamp(idxDevPct * 0.005, -0.10, 0.10);
 
-    const nextPolicyRate = clamp(Number((prev.policyRate + rateDeltaBps / 100).toFixed(2)), 0.25, 14.0);
     const actualDeltaBps = Math.round((nextPolicyRate - prev.policyRate) * 100);
     const nextInflation = clamp(Number((prev.inflationCpi + inflationShift + idxCpiFeedback).toFixed(2)), 0.40, 12.0);
     const nextGdp = clamp(Number((prev.gdpGrowth + gdpShift + idxGdpFeedback).toFixed(2)), -3.5, 7.5);
@@ -258,13 +273,15 @@ export class TreasuryBondManager {
         inflationCpi: nextInflation,
         gdpGrowth: nextGdp,
         unemploymentRate: nextUnemp,
+        taylorRule: Number(clamp(taylorTarget, 0.25, 12.0).toFixed(2)),
         marketCredibility: nextCred,
         currencyIndex: nextFx,
         statement: summary,
         botMode: mode,
-        qtQeLabel
+        qtQeLabel,
+        updatedAt: now
       },
-      { propagateToMarkets }
+      { propagateToMarkets, source: 'autopilot' }
     );
 
     // Apply growth/liquidity equity impulse for Dovish/Hawkish stances
@@ -281,6 +298,14 @@ export class TreasuryBondManager {
     cfg.lastActionSummary = summary;
     cfg.qtQeStance = qtQeLabel;
     this.store.setSetting('cb_autopilot', JSON.stringify(cfg));
+
+    // Mirror autopilot rate & macro updates to DeltaCB so Central Bank panel & market stay in sync
+    this.pushPolicyToDeltaCb(result.policy, {
+      rateDeltaBps: actualDeltaBps,
+      statement: summary,
+      botMode: mode,
+      qtQeLabel
+    }).catch(() => {});
 
     return {
       autopilot: cfg,
@@ -445,7 +470,7 @@ export class TreasuryBondManager {
     });
   }
 
-  applyCentralBankUpdate(payload, { propagateToMarkets = true } = {}) {
+  applyCentralBankUpdate(payload, { propagateToMarkets = true, source = 'delta_cb' } = {}) {
     const prev = this._ensureInitialPolicy();
     const econ = payload.economicState || payload.economic_state || {};
     const nextPolicyRate = Number(
@@ -470,9 +495,9 @@ export class TreasuryBondManager {
       taylorRule: Number((payload.taylorRule ?? prev.taylorRule).toFixed(2)),
       marketCredibility: Number((econ.market_credibility ?? payload.marketCredibility ?? prev.marketCredibility).toFixed(1)),
       currencyIndex: Number((econ.currency_index ?? payload.currencyIndex ?? prev.currencyIndex).toFixed(1)),
-      source: 'delta_cb',
+      source: payload.source || source,
       revision: Number(payload.revision ?? prev.revision + 1),
-      updatedAt: Date.now(),
+      updatedAt: payload.updatedAt ? Number(payload.updatedAt) : Date.now(),
       stateJson: payload
     };
 
@@ -920,7 +945,39 @@ export class TreasuryBondManager {
     }
   }
 
-  async syncFromDeltaCb({ propagateToMarkets = false } = {}) {
+  async pushPolicyToDeltaCb(policy = null, meta = {}) {
+    const cur = policy || this.getPolicyState();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const res = await fetch(`${this.deltaCbUrl}/api/v1/integrations/oxnet/policy-sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          policyRate: cur.policyRate,
+          rateDeltaBps: meta.rateDeltaBps ?? 0,
+          yieldCurve: cur.yieldCurve,
+          inflationCpi: cur.inflationCpi,
+          gdpGrowth: cur.gdpGrowth,
+          unemploymentRate: cur.unemploymentRate,
+          marketCredibility: cur.marketCredibility,
+          currencyIndex: cur.currencyIndex,
+          statement: meta.statement ?? cur.stateJson?.statement ?? '',
+          botMode: meta.botMode ?? cur.stateJson?.botMode ?? null,
+          qtQeLabel: meta.qtQeLabel ?? cur.stateJson?.qtQeLabel ?? null,
+          updatedAt: cur.updatedAt || Date.now()
+        }),
+        signal: controller.signal
+      });
+      return { ok: res.ok, status: res.status };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async syncFromDeltaCb({ propagateToMarkets = false, forcePull = false } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
@@ -929,8 +986,33 @@ export class TreasuryBondManager {
       });
       if (!res.ok) throw new Error(`Central Bank returned HTTP ${res.status}`);
       const policy = await res.json();
-      const applied = this.applyCentralBankUpdate(policy, { propagateToMarkets });
-      return { ok: true, policy: applied.policy };
+      const local = this._ensureInitialPolicy();
+      const localTs = Number(local.updatedAt || 0);
+      const remoteTs = Number(policy.policyUpdatedAt ?? policy.updatedAt ?? 0);
+
+      // Never overwrite a newer local autopilot rate with stale DeltaCB state; push local forward instead
+      if (!forcePull && local.source !== 'default_seed' && localTs > remoteTs + 500) {
+        await this.pushPolicyToDeltaCb(this.getPolicyState(), {
+          statement: local.stateJson?.statement || '',
+          botMode: local.stateJson?.botMode || null,
+          qtQeLabel: local.stateJson?.qtQeLabel || null
+        });
+        return { ok: true, direction: 'pushed_to_deltacb', policy: this.getPolicyState() };
+      }
+
+      if (
+        !forcePull &&
+        Math.abs(local.policyRate - Number(policy.policyRate)) < 0.001 &&
+        Math.abs(localTs - remoteTs) <= 1000
+      ) {
+        return { ok: true, direction: 'in_sync', policy: this.getPolicyState() };
+      }
+
+      const applied = this.applyCentralBankUpdate(
+        { ...policy, source: 'delta_cb', updatedAt: remoteTs || Date.now() },
+        { propagateToMarkets }
+      );
+      return { ok: true, direction: 'pulled_from_deltacb', policy: applied.policy };
     } catch (err) {
       return { ok: false, error: err.message, policy: this.getPolicyState() };
     } finally {

@@ -183,11 +183,34 @@ export class ExchangeStore {
         close_price REAL,
         realized_pnl_delta REAL,
         opened_at INTEGER NOT NULL,
-        closed_at INTEGER
+        closed_at INTEGER,
+        take_profit_price REAL,
+        stop_loss_price REAL
       );
 
       CREATE INDEX IF NOT EXISTS idx_margin_owner_status ON margin_positions(account_id, status);
       CREATE INDEX IF NOT EXISTS idx_margin_symbol_status ON margin_positions(symbol, status);
+
+      CREATE TABLE IF NOT EXISTS spot_brackets (
+        bracket_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        quantity REAL NOT NULL,
+        remaining_qty REAL NOT NULL,
+        entry_order_id INTEGER,
+        tp_order_id INTEGER,
+        take_profit_price REAL,
+        stop_loss_price REAL,
+        status TEXT NOT NULL,
+        trigger_order_id INTEGER,
+        trigger_price REAL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_spot_brackets_symbol_status ON spot_brackets(symbol, status);
+      CREATE INDEX IF NOT EXISTS idx_spot_brackets_owner ON spot_brackets(account_id, status);
 
       CREATE TABLE IF NOT EXISTS exchange_settings (
         key TEXT PRIMARY KEY,
@@ -270,6 +293,14 @@ export class ExchangeStore {
     }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_number ON accounts(account_number);');
 
+    const marginCols = this.db.prepare('PRAGMA table_info(margin_positions)').all().map((c) => c.name);
+    if (!marginCols.includes('take_profit_price')) {
+      this.db.exec('ALTER TABLE margin_positions ADD COLUMN take_profit_price REAL;');
+    }
+    if (!marginCols.includes('stop_loss_price')) {
+      this.db.exec('ALTER TABLE margin_positions ADD COLUMN stop_loss_price REAL;');
+    }
+
     // One-time migration from legacy DTB-* bond series codes to TB-*
     this.db.exec(`
       UPDATE treasury_bonds
@@ -324,6 +355,7 @@ export class ExchangeStore {
       DELETE FROM treasury_bonds;
       DELETE FROM bond_transactions;
       DELETE FROM margin_positions;
+      DELETE FROM spot_brackets;
       DELETE FROM after_hours_order_queue;
       DELETE FROM sessions;
       DELETE FROM p2p_transfers;
@@ -388,9 +420,15 @@ export class ExchangeStore {
       const byNum = this.getAccountByNumber(clean);
       if (byNum) return byNum;
     }
-    return this.db
+    const byId = this.db
       .prepare(
         'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE LOWER(id) = LOWER(?)'
+      )
+      .get(clean);
+    if (byId) return byId;
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE LOWER(display_name) = LOWER(?)'
       )
       .get(clean);
   }
@@ -406,9 +444,15 @@ export class ExchangeStore {
         .get(clean);
       if (byNum) return byNum;
     }
-    return this.db
+    const byId = this.db
       .prepare(
         'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE LOWER(id) = LOWER(?)'
+      )
+      .get(clean);
+    if (byId) return byId;
+    return this.db
+      .prepare(
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE LOWER(display_name) = LOWER(?)'
       )
       .get(clean);
   }
@@ -894,7 +938,9 @@ export class ExchangeStore {
       closePrice: r.close_price !== null && r.close_price !== undefined ? Number(r.close_price) : null,
       realizedPnlDelta: r.realized_pnl_delta !== null && r.realized_pnl_delta !== undefined ? Number(r.realized_pnl_delta) : null,
       openedAt: Number(r.opened_at),
-      closedAt: r.closed_at !== null && r.closed_at !== undefined ? Number(r.closed_at) : null
+      closedAt: r.closed_at !== null && r.closed_at !== undefined ? Number(r.closed_at) : null,
+      takeProfitPrice: r.take_profit_price !== null && r.take_profit_price !== undefined ? Number(r.take_profit_price) : null,
+      stopLossPrice: r.stop_loss_price !== null && r.stop_loss_price !== undefined ? Number(r.stop_loss_price) : null
     };
   }
 
@@ -904,8 +950,9 @@ export class ExchangeStore {
         position_id, account_id, symbol, side, leverage, quantity, entry_price,
         notional_delta, collateral_delta, borrowed_delta, borrow_rate_pct,
         maintenance_margin_ratio, liquidation_price, accrued_interest_delta,
-        last_interest_at, status, close_price, realized_pnl_delta, opened_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_interest_at, status, close_price, realized_pnl_delta, opened_at, closed_at,
+        take_profit_price, stop_loss_price
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       p.positionId,
       p.accountId,
@@ -926,7 +973,9 @@ export class ExchangeStore {
       p.closePrice ?? null,
       p.realizedPnlDelta ?? null,
       p.openedAt,
-      p.closedAt ?? null
+      p.closedAt ?? null,
+      p.takeProfitPrice ?? null,
+      p.stopLossPrice ?? null
     );
     return this.getMarginPosition(p.positionId);
   }
@@ -941,7 +990,9 @@ export class ExchangeStore {
           status = ?,
           close_price = ?,
           realized_pnl_delta = ?,
-          closed_at = ?
+          closed_at = ?,
+          take_profit_price = ?,
+          stop_loss_price = ?
       WHERE position_id = ?
     `).run(
       p.borrowRatePct,
@@ -952,6 +1003,8 @@ export class ExchangeStore {
       p.closePrice ?? null,
       p.realizedPnlDelta ?? null,
       p.closedAt ?? null,
+      p.takeProfitPrice ?? null,
+      p.stopLossPrice ?? null,
       p.positionId
     );
     return this.getMarginPosition(p.positionId);
@@ -981,6 +1034,124 @@ export class ExchangeStore {
           .prepare('SELECT * FROM margin_positions WHERE account_id = ? ORDER BY opened_at DESC LIMIT 100')
           .all(String(accountId));
     return rows.map((r) => this._mapMarginRow(r));
+  }
+
+  _mapBracketRow(r) {
+    if (!r) return null;
+    return {
+      bracketId: r.bracket_id,
+      accountId: r.account_id,
+      symbol: r.symbol,
+      side: r.side,
+      quantity: Number(r.quantity),
+      remainingQty: Number(r.remaining_qty),
+      entryOrderId: r.entry_order_id !== null && r.entry_order_id !== undefined ? Number(r.entry_order_id) : null,
+      tpOrderId: r.tp_order_id !== null && r.tp_order_id !== undefined ? Number(r.tp_order_id) : null,
+      takeProfitPrice: r.take_profit_price !== null && r.take_profit_price !== undefined ? Number(r.take_profit_price) : null,
+      stopLossPrice: r.stop_loss_price !== null && r.stop_loss_price !== undefined ? Number(r.stop_loss_price) : null,
+      status: r.status,
+      triggerOrderId: r.trigger_order_id !== null && r.trigger_order_id !== undefined ? Number(r.trigger_order_id) : null,
+      triggerPrice: r.trigger_price !== null && r.trigger_price !== undefined ? Number(r.trigger_price) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at)
+    };
+  }
+
+  insertSpotBracket(b) {
+    this.db.prepare(`
+      INSERT INTO spot_brackets (
+        bracket_id, account_id, symbol, side, quantity, remaining_qty,
+        entry_order_id, tp_order_id, take_profit_price, stop_loss_price,
+        status, trigger_order_id, trigger_price, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      b.bracketId,
+      b.accountId,
+      b.symbol,
+      b.side,
+      b.quantity,
+      b.remainingQty,
+      b.entryOrderId ?? null,
+      b.tpOrderId ?? null,
+      b.takeProfitPrice ?? null,
+      b.stopLossPrice ?? null,
+      b.status,
+      b.triggerOrderId ?? null,
+      b.triggerPrice ?? null,
+      b.createdAt,
+      b.updatedAt
+    );
+    return this.getSpotBracket(b.bracketId);
+  }
+
+  updateSpotBracket(b) {
+    this.db.prepare(`
+      UPDATE spot_brackets
+      SET remaining_qty = ?,
+          entry_order_id = ?,
+          tp_order_id = ?,
+          take_profit_price = ?,
+          stop_loss_price = ?,
+          status = ?,
+          trigger_order_id = ?,
+          trigger_price = ?,
+          updated_at = ?
+      WHERE bracket_id = ?
+    `).run(
+      b.remainingQty,
+      b.entryOrderId ?? null,
+      b.tpOrderId ?? null,
+      b.takeProfitPrice ?? null,
+      b.stopLossPrice ?? null,
+      b.status,
+      b.triggerOrderId ?? null,
+      b.triggerPrice ?? null,
+      b.updatedAt,
+      b.bracketId
+    );
+    return this.getSpotBracket(b.bracketId);
+  }
+
+  getSpotBracket(bracketId) {
+    return this._mapBracketRow(
+      this.db.prepare('SELECT * FROM spot_brackets WHERE bracket_id = ?').get(String(bracketId))
+    );
+  }
+
+  getActiveSpotBrackets(symbol = null) {
+    const rows = symbol
+      ? this.db
+          .prepare("SELECT * FROM spot_brackets WHERE status = 'ACTIVE' AND symbol = ? ORDER BY created_at ASC")
+          .all(String(symbol).toUpperCase())
+      : this.db.prepare("SELECT * FROM spot_brackets WHERE status = 'ACTIVE' ORDER BY created_at ASC").all();
+    return rows.map((r) => this._mapBracketRow(r));
+  }
+
+  getSpotBracketsByOwner(accountId, includeClosed = false) {
+    const rows = includeClosed
+      ? this.db
+          .prepare('SELECT * FROM spot_brackets WHERE account_id = ? ORDER BY created_at DESC LIMIT 100')
+          .all(String(accountId))
+      : this.db
+          .prepare("SELECT * FROM spot_brackets WHERE account_id = ? AND status IN ('PENDING_ENTRY', 'ACTIVE') ORDER BY created_at DESC")
+          .all(String(accountId));
+    return rows.map((r) => this._mapBracketRow(r));
+  }
+
+  getPendingBracketByEntryOrder(symbol, entryOrderId) {
+    return this._mapBracketRow(
+      this.db
+        .prepare("SELECT * FROM spot_brackets WHERE symbol = ? AND entry_order_id = ? AND status = 'PENDING_ENTRY' LIMIT 1")
+        .get(String(symbol).toUpperCase(), Number(entryOrderId))
+    );
+  }
+
+  getActiveBracketByTpOrder(symbol, tpOrderId) {
+    return this._mapBracketRow(
+      this.db
+        .prepare("SELECT * FROM spot_brackets WHERE symbol = ? AND tp_order_id = ? AND status = 'ACTIVE' LIMIT 1")
+        .get(String(symbol).toUpperCase(), Number(tpOrderId))
+    );
   }
 
   _mapQueuedOrderRow(r) {

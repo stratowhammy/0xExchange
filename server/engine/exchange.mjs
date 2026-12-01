@@ -9,7 +9,7 @@ import { EtfManager } from './etfs.mjs';
 import { MarginManager } from './margin.mjs';
 import { MarketHoursManager } from './market-hours.mjs';
 import { createPrng, generateNaturalCandles, randn } from './market-model.mjs';
-import { SimpleOrderBook } from './order-book.mjs';
+import { SimpleOrderBook, clampWithinFivePercent } from './order-book.mjs';
 import { clamp, formatStep, roundToStep } from './precision.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +65,7 @@ export class ExchangeEngine {
     this.books = new Map();
     this.marketStates = new Map();
     this.subscribers = new Set();
+    this._checkingBrackets = false;
 
     this._initOrLoadState();
     this.auth = new AuthManager(this);
@@ -444,9 +445,12 @@ export class ExchangeEngine {
     type = 'LIMIT',
     price = null,
     quantity,
-    enforceBand = true,
+    takeProfitPrice = null,
+    stopLossPrice = null,
+    enforceBand = null,
     propagate = true,
     skipLiquidations = false,
+    skipBracketChecks = false,
     reason = null,
     timestamp = Date.now(),
     clientOrderId = null
@@ -496,6 +500,47 @@ export class ExchangeEngine {
       throw new Error(`Invalid side: ${side}`);
     }
 
+    // Parse & validate optional Take-Profit (Limit Sell) and Stop-Loss prices before locking funds
+    const tpRaw = takeProfitPrice !== null && takeProfitPrice !== undefined && takeProfitPrice !== ''
+      ? Number(takeProfitPrice)
+      : null;
+    const slRaw = stopLossPrice !== null && stopLossPrice !== undefined && stopLossPrice !== ''
+      ? Number(stopLossPrice)
+      : null;
+    const cleanTpPrice = tpRaw !== null && accountId !== 'MARKET_MAKER' ? roundToStep(tpRaw, asset.pricePrecision) : null;
+    const cleanSlPrice = slRaw !== null && accountId !== 'MARKET_MAKER' ? roundToStep(slRaw, asset.pricePrecision) : null;
+
+    if (tpRaw !== null && (!Number.isFinite(cleanTpPrice) || cleanTpPrice <= 0)) {
+      throw new Error('Limit sell (take-profit) price must be a positive number');
+    }
+    if (slRaw !== null && (!Number.isFinite(cleanSlPrice) || cleanSlPrice <= 0)) {
+      throw new Error('Stop-loss price must be a positive number');
+    }
+
+    if (accountId !== 'MARKET_MAKER' && (cleanTpPrice !== null || cleanSlPrice !== null)) {
+      if (normSide === 'BUY') {
+        const refEntry = normType === 'LIMIT' ? cleanLimitPrice : (book.bestAsk()?.price ?? state.currentPrice);
+        if (cleanTpPrice !== null && cleanTpPrice <= refEntry) {
+          throw new Error(`Limit sell price (Δ${cleanTpPrice}) must be above buy price (Δ${refEntry})`);
+        }
+        if (cleanSlPrice !== null && cleanSlPrice >= refEntry) {
+          throw new Error(`Stop-loss price (Δ${cleanSlPrice}) must be below buy price (Δ${refEntry})`);
+        }
+      } else if (normSide === 'SELL') {
+        if (normType !== 'LIMIT' && cleanSlPrice !== null) {
+          throw new Error('Stop-loss on a sell order requires a LIMIT sell order');
+        }
+        if (normType === 'LIMIT' && cleanSlPrice !== null) {
+          if (cleanSlPrice >= cleanLimitPrice) {
+            throw new Error(`Stop-loss price (Δ${cleanSlPrice}) must be below limit sell price (Δ${cleanLimitPrice})`);
+          }
+          if (cleanSlPrice >= state.currentPrice) {
+            throw new Error(`Stop-loss price (Δ${cleanSlPrice}) must be below current price (Δ${state.currentPrice})`);
+          }
+        }
+      }
+    }
+
     // Verify sufficient available balance (Market Maker has deep credit line if needed)
     let takerBal = this._getBalance(accountId, lockCurrency);
     if (takerBal.available < lockAmount - 1e-6) {
@@ -511,7 +556,8 @@ export class ExchangeEngine {
       }
     }
 
-    // Pre-check 5% band before locking funds if non-crossing limit
+    // Enforce +/-5% resting collar only for automated MARKET_MAKER orders unless explicitly overridden
+    const effectiveEnforceBand = enforceBand !== null && enforceBand !== undefined ? Boolean(enforceBand) : accountId === 'MARKET_MAKER';
     const result = book.placeOrder({
       ownerId: accountId,
       side: normSide,
@@ -519,7 +565,7 @@ export class ExchangeEngine {
       price: cleanLimitPrice,
       quantity: cleanQty,
       referencePrice: state.currentPrice,
-      enforceBand,
+      enforceBand: effectiveEnforceBand,
       timestamp,
       clientOrderId
     });
@@ -674,9 +720,78 @@ export class ExchangeEngine {
         currentPrice: state.currentPrice,
         trades: result.trades
       });
-      if (this.margin && !skipLiquidations) {
+    }
+
+    // Reconcile any resting maker buy/sell brackets affected by fills on this book
+    if (result.touchedMakers.length > 0) {
+      this._reconcileMakerBrackets(cleanSymbol, result.trades, result.touchedMakers, timestamp);
+    }
+
+    // Attach single-transaction TP (Limit Sell) and/or Stop-Loss bracket for this order
+    let createdBracket = null;
+    if (accountId !== 'MARKET_MAKER' && (cleanTpPrice !== null || cleanSlPrice !== null)) {
+      if (normSide === 'BUY') {
+        if (result.order.filledQuantity > 0) {
+          createdBracket = this._activateSpotExitBracket({
+            accountId,
+            symbol: cleanSymbol,
+            quantity: result.order.filledQuantity,
+            entryOrderId: result.order.orderId,
+            takeProfitPrice: cleanTpPrice,
+            stopLossPrice: cleanSlPrice,
+            timestamp
+          });
+        }
+        if (result.order.remaining > 0 && (result.order.status === 'OPEN' || result.order.status === 'PARTIALLY_FILLED')) {
+          const pending = this.store.insertSpotBracket({
+            bracketId: `SB-${timestamp}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+            accountId,
+            symbol: cleanSymbol,
+            side: 'BUY',
+            quantity: result.order.remaining,
+            remainingQty: result.order.remaining,
+            entryOrderId: result.order.orderId,
+            tpOrderId: null,
+            takeProfitPrice: cleanTpPrice,
+            stopLossPrice: cleanSlPrice,
+            status: 'PENDING_ENTRY',
+            createdAt: timestamp,
+            updatedAt: timestamp
+          });
+          this._emit('bracket', { action: 'PENDING_ENTRY', accountId, bracket: pending });
+          if (!createdBracket) createdBracket = pending;
+        }
+      } else if (
+        normSide === 'SELL' &&
+        normType === 'LIMIT' &&
+        cleanSlPrice !== null &&
+        result.order.remaining > 0 &&
+        (result.order.status === 'OPEN' || result.order.status === 'PARTIALLY_FILLED')
+      ) {
+        createdBracket = this.store.insertSpotBracket({
+          bracketId: `SB-${timestamp}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+          accountId,
+          symbol: cleanSymbol,
+          side: 'SELL',
+          quantity: result.order.remaining,
+          remainingQty: result.order.remaining,
+          entryOrderId: null,
+          tpOrderId: result.order.orderId,
+          takeProfitPrice: result.order.price,
+          stopLossPrice: cleanSlPrice,
+          status: 'ACTIVE',
+          createdAt: timestamp,
+          updatedAt: timestamp
+        });
+        this._emit('bracket', { action: 'ACTIVE', accountId, bracket: createdBracket });
+      }
+    }
+
+    if (result.trades.length > 0 && !skipLiquidations && !skipBracketChecks) {
+      if (this.margin) {
         this.margin.checkLiquidations(cleanSymbol, timestamp);
       }
+      this.checkStopLosses(cleanSymbol, timestamp);
     }
     this._emit('book', {
       symbol: cleanSymbol,
@@ -698,6 +813,7 @@ export class ExchangeEngine {
     return {
       order: result.order,
       trades: result.trades,
+      bracket: createdBracket,
       priceBefore,
       priceAfter: state.currentPrice,
       pctMove: Number(pctMove.toFixed(4)),
@@ -705,7 +821,7 @@ export class ExchangeEngine {
     };
   }
 
-  cancelOrder({ accountId = 'alice', symbol, orderId }) {
+  cancelOrder({ accountId = 'alice', symbol, orderId, skipBracketCancel = false }) {
     const cleanSymbol = this.normalizeTicker(symbol);
     if (!cleanSymbol) throw new Error(`Unknown market symbol: ${symbol}`);
     const book = this.books.get(cleanSymbol);
@@ -733,8 +849,307 @@ export class ExchangeEngine {
     state.lastUpdateId = book.lastUpdateId;
     this.store.upsertMarketState(state);
 
+    if (!skipBracketCancel) {
+      const now = Date.now();
+      if (order.side === 'BUY') {
+        const pending = this.store.getPendingBracketByEntryOrder(cleanSymbol, order.orderId);
+        if (pending) {
+          this.store.updateSpotBracket({ ...pending, remainingQty: 0, status: 'CANCELLED', updatedAt: now });
+          this._emit('bracket', { action: 'CANCELLED', accountId: pending.accountId, bracketId: pending.bracketId });
+        }
+      } else if (order.side === 'SELL') {
+        const active = this.store.getActiveBracketByTpOrder(cleanSymbol, order.orderId);
+        if (active) {
+          this.store.updateSpotBracket({ ...active, remainingQty: 0, status: 'CANCELLED', updatedAt: now });
+          this._emit('bracket', { action: 'CANCELLED', accountId: active.accountId, bracketId: active.bracketId });
+        }
+      }
+    }
+
     this._emit('book', { symbol: cleanSymbol, currentPrice: state.currentPrice, depth: book.getDepth(20) });
     return order;
+  }
+
+  _activateSpotExitBracket({
+    accountId,
+    symbol,
+    quantity,
+    entryOrderId = null,
+    takeProfitPrice = null,
+    stopLossPrice = null,
+    timestamp = Date.now()
+  }) {
+    const asset = this.assets.get(symbol);
+    const cleanQty = roundToStep(Number(quantity), asset.qtyPrecision);
+    if (!Number.isFinite(cleanQty) || cleanQty <= 0) return null;
+
+    let tpOrderId = null;
+    let remainingQty = cleanQty;
+    let status = 'ACTIVE';
+
+    if (takeProfitPrice !== null) {
+      const tpRes = this.submitOrder({
+        accountId,
+        symbol,
+        side: 'SELL',
+        type: 'LIMIT',
+        price: takeProfitPrice,
+        quantity: cleanQty,
+        enforceBand: false,
+        propagate: false,
+        skipLiquidations: true,
+        skipBracketChecks: true,
+        timestamp: timestamp + 1,
+        clientOrderId: `TP-${symbol}-${entryOrderId || timestamp}`
+      });
+      tpOrderId = tpRes.order.orderId;
+      remainingQty = tpRes.order.remaining;
+      if (remainingQty <= 0 || tpRes.order.status === 'FILLED') {
+        status = 'FILLED_TP';
+        remainingQty = 0;
+      }
+    }
+
+    const bracket = this.store.insertSpotBracket({
+      bracketId: `SB-${timestamp}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      accountId,
+      symbol,
+      side: 'BUY',
+      quantity: cleanQty,
+      remainingQty,
+      entryOrderId,
+      tpOrderId,
+      takeProfitPrice,
+      stopLossPrice,
+      status,
+      createdAt: timestamp,
+      updatedAt: timestamp
+    });
+    this._emit('bracket', { action: status, accountId, bracket });
+    return bracket;
+  }
+
+  _reconcileMakerBrackets(symbol, trades, touchedMakers, timestamp = Date.now()) {
+    const asset = this.assets.get(symbol);
+    const fillByMakerOrder = new Map();
+    for (const t of trades) {
+      fillByMakerOrder.set(t.makerOrderId, roundToStep((fillByMakerOrder.get(t.makerOrderId) || 0) + t.quantity, asset.qtyPrecision));
+    }
+
+    for (const maker of touchedMakers) {
+      const filledDelta = fillByMakerOrder.get(maker.orderId) || 0;
+      if (filledDelta <= 0) continue;
+
+      if (maker.side === 'BUY') {
+        const pending = this.store.getPendingBracketByEntryOrder(symbol, maker.orderId);
+        if (pending) {
+          this._activateSpotExitBracket({
+            accountId: pending.accountId,
+            symbol,
+            quantity: filledDelta,
+            entryOrderId: maker.orderId,
+            takeProfitPrice: pending.takeProfitPrice,
+            stopLossPrice: pending.stopLossPrice,
+            timestamp
+          });
+          const nextRem = Math.max(0, roundToStep(pending.remainingQty - filledDelta, asset.qtyPrecision));
+          const done = maker.remaining <= 0 || nextRem <= 0;
+          this.store.updateSpotBracket({
+            ...pending,
+            remainingQty: done ? 0 : nextRem,
+            status: done ? 'ACTIVATED' : 'PENDING_ENTRY',
+            updatedAt: timestamp
+          });
+        }
+      } else if (maker.side === 'SELL') {
+        const active = this.store.getActiveBracketByTpOrder(symbol, maker.orderId);
+        if (active) {
+          const nextRem = Math.max(0, roundToStep(maker.remaining, asset.qtyPrecision));
+          const done = nextRem <= 0 || maker.status === 'FILLED';
+          const updated = this.store.updateSpotBracket({
+            ...active,
+            remainingQty: nextRem,
+            status: done ? 'FILLED_TP' : 'ACTIVE',
+            updatedAt: timestamp
+          });
+          if (done) {
+            this._emit('bracket', { action: 'FILLED_TP', accountId: active.accountId, bracket: updated });
+          }
+        }
+      }
+    }
+  }
+
+  checkStopLosses(symbol = null, now = Date.now()) {
+    if (this._checkingBrackets) return [];
+    this._checkingBrackets = true;
+    const triggered = [];
+    try {
+      const activeBrackets = this.store.getActiveSpotBrackets(symbol);
+      for (const b of activeBrackets) {
+        if (b.stopLossPrice === null || b.stopLossPrice === undefined) continue;
+        const st = this.marketStates.get(b.symbol);
+        const asset = this.assets.get(b.symbol);
+        if (!st || !asset || st.currentPrice > b.stopLossPrice) continue;
+
+        // OCO: cancel linked limit-sell order first so locked shares become available for market stop-loss
+        if (b.tpOrderId) {
+          try {
+            this.cancelOrder({
+              accountId: 'TEACHER',
+              symbol: b.symbol,
+              orderId: b.tpOrderId,
+              skipBracketCancel: true
+            });
+          } catch {
+            // Linked limit sell may already be closed/cancelled
+          }
+        }
+
+        const bal = this._getBalance(b.accountId, b.symbol);
+        const sellQty = roundToStep(Math.min(b.remainingQty, bal.available), asset.qtyPrecision);
+        if (sellQty <= 0) {
+          this.store.updateSpotBracket({
+            ...b,
+            remainingQty: 0,
+            status: 'CANCELLED',
+            updatedAt: now
+          });
+          continue;
+        }
+
+        const book = this.books.get(b.symbol);
+        if (book && !book.bestBid()) {
+          this._ensureBookLiquidity(b.symbol, now);
+        }
+
+        const slRes = this.submitOrder({
+          accountId: b.accountId,
+          symbol: b.symbol,
+          side: 'SELL',
+          type: 'MARKET',
+          quantity: sellQty,
+          propagate: false,
+          skipLiquidations: true,
+          skipBracketChecks: true,
+          timestamp: now,
+          clientOrderId: `SL-${b.bracketId}`
+        });
+
+        const execPrice = slRes.trades.length > 0
+          ? slRes.trades[slRes.trades.length - 1].price
+          : slRes.priceAfter;
+        const updated = this.store.updateSpotBracket({
+          ...b,
+          remainingQty: 0,
+          status: 'TRIGGERED_SL',
+          triggerOrderId: slRes.order.orderId,
+          triggerPrice: execPrice,
+          updatedAt: now
+        });
+
+        const acct = this.store.getAccount(b.accountId);
+        this.store.insertEvent({
+          eventType: 'STOP_LOSS',
+          symbol: b.symbol,
+          headline: `Spot Stop-Loss: ${acct?.displayName || b.accountId} sold ${sellQty} ${b.symbol} @ Δ${execPrice} (SL Δ${b.stopLossPrice})`,
+          details: {
+            bracketId: b.bracketId,
+            stopLossPrice: b.stopLossPrice,
+            triggerOrderId: slRes.order.orderId,
+            triggerPrice: execPrice,
+            quantity: sellQty
+          },
+          timestamp: now
+        });
+        this._emit('bracket', { action: 'TRIGGERED_SL', accountId: b.accountId, bracket: updated });
+        triggered.push(updated);
+      }
+    } finally {
+      this._checkingBrackets = false;
+    }
+    return triggered;
+  }
+
+  cancelSpotBracket({ accountId = 'alice', bracketId }) {
+    const b = this.store.getSpotBracket(bracketId);
+    if (!b) throw new Error(`Unknown bracket order: ${bracketId}`);
+    if (b.accountId !== accountId && accountId !== 'TEACHER') {
+      throw new Error(`Bracket ${bracketId} does not belong to account ${accountId}`);
+    }
+    if (b.status !== 'PENDING_ENTRY' && b.status !== 'ACTIVE') {
+      throw new Error(`Bracket ${bracketId} is already ${b.status}`);
+    }
+
+    if (b.status === 'ACTIVE' && b.tpOrderId) {
+      try {
+        this.cancelOrder({ accountId: 'TEACHER', symbol: b.symbol, orderId: b.tpOrderId, skipBracketCancel: true });
+      } catch {
+        // Order already closed
+      }
+    }
+
+    const now = Date.now();
+    const updated = this.store.updateSpotBracket({
+      ...b,
+      remainingQty: 0,
+      status: 'CANCELLED',
+      updatedAt: now
+    });
+    this._emit('bracket', { action: 'CANCELLED', accountId: b.accountId, bracket: updated });
+    return { ok: true, bracket: updated, portfolio: this.getPortfolio(b.accountId) };
+  }
+
+  cancelAllOrders({ accountId = 'alice', symbol = null } = {}) {
+    const cleanSym = symbol ? this.normalizeTicker(symbol) : null;
+    const openOrders = this.store
+      .getOrdersByOwner(accountId, cleanSym, 500)
+      .filter((o) => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED');
+
+    let cancelledOrdersCount = 0;
+    for (const o of openOrders) {
+      try {
+        this.cancelOrder({ accountId, symbol: o.symbol, orderId: o.orderId });
+        cancelledOrdersCount += 1;
+      } catch {
+        // Already filled or closed concurrently
+      }
+    }
+
+    const brackets = this.store
+      .getSpotBracketsByOwner(accountId, false)
+      .filter((b) => !cleanSym || b.symbol === cleanSym);
+    let cancelledBracketsCount = 0;
+    for (const b of brackets) {
+      try {
+        this.cancelSpotBracket({ accountId, bracketId: b.bracketId });
+        cancelledBracketsCount += 1;
+      } catch {
+        // Already cancelled via order cancel above
+      }
+    }
+
+    const queued = this.store
+      .getRecentAfterHoursOrders(200, accountId)
+      .filter((q) => (q.status === 'QUEUED' || q.status === 'SCHEDULED') && (!cleanSym || q.symbol === cleanSym));
+    let cancelledBackOrdersCount = 0;
+    for (const q of queued) {
+      const c = this.store.cancelAfterHoursOrder(Number(q.queueId), accountId);
+      if (c) cancelledBackOrdersCount += 1;
+    }
+    if (cancelledBackOrdersCount > 0) {
+      this._emit('backorder_queue', { action: 'CANCELLED_ALL', accountId, queue: this.store.getAfterHoursQueueCounts() });
+    }
+
+    const totalCancelled = cancelledOrdersCount + cancelledBracketsCount + cancelledBackOrdersCount;
+    return {
+      ok: true,
+      cancelledOrdersCount,
+      cancelledBracketsCount,
+      cancelledBackOrdersCount,
+      totalCancelled,
+      portfolio: this.getPortfolio(accountId)
+    };
   }
 
   /**
@@ -767,7 +1182,7 @@ export class ExchangeEngine {
       type: 'LIMIT',
       price: closest.price,
       quantity: closest.remaining,
-      enforceBand: false,
+      enforceBand: true,
       propagate: false,
       timestamp,
       clientOrderId: `TICK-EXEC-${cleanSymbol}-${timestamp}`
@@ -779,11 +1194,12 @@ export class ExchangeEngine {
     state.momentumBias = Number((state.momentumBias * 0.5).toFixed(4));
     this.store.upsertMarketState(state);
 
-    // Replace the processed order with another order exactly 5% from the new current price on the same side
-    const replacementPrice =
-      closest.side === 'BUY'
-        ? roundToStep(newPrice * 0.95, asset.pricePrecision)
-        : roundToStep(newPrice * 1.05, asset.pricePrecision);
+    // Replace the processed order with another automated order strictly within 5% of the new current price
+    const replacementPrice = clampWithinFivePercent(
+      closest.side === 'BUY' ? newPrice * 0.95 : newPrice * 1.05,
+      newPrice,
+      asset.pricePrecision
+    );
 
     const varianceFactor = 0.9 + ((book.orderCounter % 21) / 100);
     const replacementQty = Math.max(
@@ -798,7 +1214,7 @@ export class ExchangeEngine {
       type: 'LIMIT',
       price: replacementPrice,
       quantity: replacementQty,
-      enforceBand: false,
+      enforceBand: true,
       propagate: false,
       timestamp: timestamp + 1,
       clientOrderId: `TICK-REPL-${cleanSymbol}-${timestamp}`
@@ -875,10 +1291,13 @@ export class ExchangeEngine {
     const baseOffset = 0.0044 + noise - sideDir * (state.momentumBias * 0.0014 + revertSignal * 0.0016);
     const clampedOffset = clamp(baseOffset, 0.0022, 0.0072);
 
-    const quotePrice =
+    const quotePrice = clampWithinFivePercent(
       oppositeSide === 'BUY'
-        ? roundToStep(newPrice * (1 - clampedOffset), asset.pricePrecision)
-        : roundToStep(newPrice * (1 + clampedOffset), asset.pricePrecision);
+        ? newPrice * (1 - clampedOffset)
+        : newPrice * (1 + clampedOffset),
+      newPrice,
+      asset.pricePrecision
+    );
 
     const isStrictlyTighter = !bestOpp || (oppositeSide === 'BUY' ? quotePrice > bestOpp.price : quotePrice < bestOpp.price);
     const doesNotCross =
@@ -897,7 +1316,7 @@ export class ExchangeEngine {
         type: 'LIMIT',
         price: quotePrice,
         quantity: qty,
-        enforceBand: false,
+        enforceBand: true,
         propagate: false,
         timestamp
       });
@@ -905,7 +1324,8 @@ export class ExchangeEngine {
   }
 
   /**
-   * Keeps resting orders within +/-5% of currentPrice and guarantees at least 4 levels per side.
+   * Keeps automated MARKET_MAKER resting orders within +/-5% of currentPrice
+   * (while preserving user limit orders at any price) and guarantees at least 4 levels per side.
    */
   _ensureBookLiquidity(symbol, timestamp = Date.now()) {
     const asset = this.assets.get(symbol);
@@ -913,12 +1333,12 @@ export class ExchangeEngine {
     const state = this.marketStates.get(symbol);
     const refPrice = state.currentPrice;
 
-    // Prune any Market Maker orders that drifted outside +/-5.2% after a large price shift
+    // Prune only Market Maker orders that drifted outside +/-5% after a price shift
     const allOpen = [...book.bids, ...book.asks];
     for (const ord of allOpen) {
       if (ord.ownerId === 'MARKET_MAKER') {
         const pctDiff = Math.abs(ord.price - refPrice) / refPrice;
-        if (pctDiff > 0.052) {
+        if (pctDiff > 0.050001) {
           this.cancelOrder({ accountId: 'TEACHER', symbol, orderId: ord.orderId });
         }
       }
@@ -927,7 +1347,7 @@ export class ExchangeEngine {
     if (book.bids.length < 4) {
       const missing = 4 - book.bids.length;
       for (let i = 1; i <= missing; i++) {
-        const p = roundToStep(refPrice * (1 - i * 0.012), asset.pricePrecision);
+        const p = clampWithinFivePercent(refPrice * (1 - i * 0.012), refPrice, asset.pricePrecision);
         if (p > 0 && (!book.bestAsk() || p < book.bestAsk().price)) {
           this.submitOrder({
             accountId: 'MARKET_MAKER',
@@ -936,7 +1356,7 @@ export class ExchangeEngine {
             type: 'LIMIT',
             price: p,
             quantity: asset.baseOrderQty,
-            enforceBand: false,
+            enforceBand: true,
             propagate: false,
             timestamp: timestamp + i
           });
@@ -947,7 +1367,7 @@ export class ExchangeEngine {
     if (book.asks.length < 4) {
       const missing = 4 - book.asks.length;
       for (let i = 1; i <= missing; i++) {
-        const p = roundToStep(refPrice * (1 + i * 0.012), asset.pricePrecision);
+        const p = clampWithinFivePercent(refPrice * (1 + i * 0.012), refPrice, asset.pricePrecision);
         if (!book.bestBid() || p > book.bestBid().price) {
           this.submitOrder({
             accountId: 'MARKET_MAKER',
@@ -956,7 +1376,7 @@ export class ExchangeEngine {
             type: 'LIMIT',
             price: p,
             quantity: asset.baseOrderQty,
-            enforceBand: false,
+            enforceBand: true,
             propagate: false,
             timestamp: timestamp + 10 + i
           });
@@ -976,7 +1396,7 @@ export class ExchangeEngine {
 
     const priceBefore = state.currentPrice;
     const clampedPct = clamp(pctDelta, -4.85, 4.85);
-    const targetPrice = roundToStep(priceBefore * (1 + clampedPct / 100), asset.pricePrecision);
+    const targetPrice = clampWithinFivePercent(priceBefore * (1 + clampedPct / 100), priceBefore, asset.pricePrecision);
     if (targetPrice <= 0 || Math.abs(clampedPct) < 0.2) {
       return { priceBefore, priceAfter: priceBefore, pctMove: 0, trades: [] };
     }
@@ -1005,7 +1425,7 @@ export class ExchangeEngine {
         type: 'LIMIT',
         price: targetPrice,
         quantity: qty,
-        enforceBand: false,
+        enforceBand: true,
         propagate: false,
         timestamp
       });
@@ -1019,7 +1439,7 @@ export class ExchangeEngine {
       type: 'LIMIT',
       price: targetPrice,
       quantity: qtyToCross,
-      enforceBand: false,
+      enforceBand: true,
       propagate: false,
       skipLiquidations,
       timestamp: timestamp + 1
@@ -1652,9 +2072,35 @@ export class ExchangeEngine {
       netAssetValueDelta,
       pnlDelta,
       pnlPct,
-      openOrders: this.store.getOrdersByOwner(accountId, null, 100).filter(
-        (o) => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED'
-      ),
+      spotBrackets: this.store.getSpotBracketsByOwner(accountId, false),
+      openOrders: (() => {
+        const brackets = this.store.getSpotBracketsByOwner(accountId, false);
+        const byEntry = new Map(brackets.filter((b) => b.entryOrderId).map((b) => [b.entryOrderId, b]));
+        const byTp = new Map(brackets.filter((b) => b.tpOrderId).map((b) => [b.tpOrderId, b]));
+        return this.store
+          .getOrdersByOwner(accountId, null, 100)
+          .filter((o) => o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED')
+          .map((o) => {
+            const b = byEntry.get(o.orderId) || byTp.get(o.orderId);
+            const curPrice = this.marketStates.get(o.symbol)?.currentPrice ?? o.price;
+            const divergencePct = curPrice > 0 ? Number((((o.price - curPrice) / curPrice) * 100).toFixed(2)) : 0;
+            const pricePrecision = this.assets.get(o.symbol)?.pricePrecision ?? 0.01;
+            return {
+              ...o,
+              currentPrice: curPrice,
+              divergencePct,
+              notionalDelta: roundToStep(o.remaining * o.price, 0.01),
+              pricePrecision,
+              ...(b
+                ? {
+                    bracketId: b.bracketId,
+                    takeProfitPrice: b.takeProfitPrice,
+                    stopLossPrice: b.stopLossPrice
+                  }
+                : {})
+            };
+          });
+      })(),
       queuedBackOrders: this.store.getRecentAfterHoursOrders(50, accountId),
       recentTrades: this.store.getTradesByOwner(accountId, null, 50),
       recentTransfers: this.store.getP2PTransfersForAccount(accountId, 25)

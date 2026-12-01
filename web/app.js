@@ -21,6 +21,14 @@ const state = {
   dossier: null,
   portfolio: null,
   etfs: [],
+  activeEtfSymbol: '0XAI',
+  etfChartData: null,
+  etfChartInterval: '15m',
+  etfChartZoomPreset: 'ALL',
+  etfChartNeedsFit: true,
+  lastEtfChartKey: null,
+  etfSmaOverlays: { 20: true, 50: false, 100: false, 200: false },
+  etfBbOverlays: { 20: false, 50: false, 100: false, 200: false },
   graph: null,
   accountsList: [],
   scenarios: [],
@@ -130,21 +138,134 @@ function setSessionAuth(token, user) {
   }
 }
 
+let landingTickerTimer = null;
+let landingTickerKeys = '';
+
+function buildLandingTickerGroup(items, ariaHidden = false) {
+  const group = document.createElement('div');
+  group.className = 'landing-ticker-group';
+  if (ariaHidden) group.setAttribute('aria-hidden', 'true');
+
+  for (const item of items) {
+    const row = document.createElement('span');
+    row.className = 'landing-ticker-item';
+    row.dataset.tickerSym = item.symbol;
+    row.title = item.name || item.symbol;
+
+    const symEl = document.createElement('span');
+    symEl.className = 'landing-ticker-sym';
+    symEl.textContent = item.symbol;
+    row.appendChild(symEl);
+
+    if (item.isEtf) {
+      const tag = document.createElement('span');
+      tag.className = 'landing-ticker-etf-tag';
+      tag.textContent = 'ETF';
+      row.appendChild(tag);
+    }
+
+    const priceEl = document.createElement('span');
+    priceEl.className = 'landing-ticker-price';
+    priceEl.textContent = item.priceText;
+    row.appendChild(priceEl);
+
+    const chgEl = document.createElement('span');
+    const up = item.changePct >= 0;
+    const arrow = up ? '▲' : '▼';
+    const sign = up ? '+' : '';
+    chgEl.className = `landing-ticker-chg ${up ? 'up' : 'down'}`;
+    chgEl.textContent = `${arrow}${sign}${item.changePct.toFixed(2)}%`;
+    row.appendChild(chgEl);
+
+    group.appendChild(row);
+  }
+  return group;
+}
+
+function renderLandingTicker(markets = [], etfs = []) {
+  const track = $('landing-ticker-track');
+  if (!track) return;
+
+  const items = [
+    ...markets.map((m) => ({
+      symbol: m.symbol,
+      name: m.name,
+      priceText: fmtDeltaPrice(m.currentPrice, m),
+      changePct: Number(m.changePct || 0),
+      isEtf: false
+    })),
+    ...etfs.map((e) => ({
+      symbol: e.symbol,
+      name: e.name,
+      priceText: fmtDelta(e.nav, 2),
+      changePct: Number(e.changePct || 0),
+      isEtf: true
+    }))
+  ];
+
+  if (!items.length) return;
+
+  const keys = items.map((i) => i.symbol).join(',');
+  if (keys !== landingTickerKeys) {
+    track.innerHTML = '';
+    track.appendChild(buildLandingTickerGroup(items, false));
+    track.appendChild(buildLandingTickerGroup(items, true));
+    landingTickerKeys = keys;
+    return;
+  }
+
+  const bySym = new Map(items.map((i) => [i.symbol, i]));
+  for (const el of track.querySelectorAll('.landing-ticker-item[data-ticker-sym]')) {
+    const item = bySym.get(el.dataset.tickerSym);
+    if (!item) continue;
+    const priceEl = el.querySelector('.landing-ticker-price');
+    const chgEl = el.querySelector('.landing-ticker-chg');
+    if (priceEl) priceEl.textContent = item.priceText;
+    if (chgEl) {
+      const up = item.changePct >= 0;
+      const arrow = up ? '▲' : '▼';
+      const sign = up ? '+' : '';
+      chgEl.className = `landing-ticker-chg ${up ? 'up' : 'down'}`;
+      chgEl.textContent = `${arrow}${sign}${item.changePct.toFixed(2)}%`;
+    }
+  }
+}
+
+async function refreshLandingTicker() {
+  try {
+    const [ovRes, etfRes] = await Promise.all([
+      fetch('/api/sim/overview'),
+      fetch('/api/sim/etfs')
+    ]);
+    const ov = ovRes.ok ? await ovRes.json() : null;
+    const etfData = etfRes.ok ? await etfRes.json() : null;
+    const markets = ov?.markets || [];
+    const etfs = etfData?.etfs || [];
+
+    if (ov?.aiIndex && $('landing-index-pill')) {
+      const sign = ov.aiIndex.changePct >= 0 ? '+' : '';
+      $('landing-index-pill').textContent = `0XAI Composite: ${fmtDelta(ov.aiIndex.indexValue, 2)} (${sign}${ov.aiIndex.changePct.toFixed(2)}%) · ${markets.length} Markets · ${etfs.length} ETFs`;
+    }
+
+    renderLandingTicker(markets, etfs);
+  } catch {
+    // Keep existing tape on transient network errors
+  }
+}
+
 function showLandingScreen() {
   $('landing-screen')?.classList.remove('hidden');
   $('app-shell')?.classList.add('hidden');
-  fetch('/api/sim/overview')
-    .then((r) => (r.ok ? r.json() : null))
-    .then((ov) => {
-      if (ov?.aiIndex && $('landing-index-pill')) {
-        const sign = ov.aiIndex.changePct >= 0 ? '+' : '';
-        $('landing-index-pill').textContent = `0XAI Composite: ${fmtDelta(ov.aiIndex.indexValue, 2)} (${sign}${ov.aiIndex.changePct.toFixed(2)}%) · ${ov.markets.length} Markets`;
-      }
-    })
-    .catch(() => {});
+  refreshLandingTicker();
+  if (landingTickerTimer) clearInterval(landingTickerTimer);
+  landingTickerTimer = setInterval(refreshLandingTicker, 5000);
 }
 
 function showAppShell() {
+  if (landingTickerTimer) {
+    clearInterval(landingTickerTimer);
+    landingTickerTimer = null;
+  }
   $('landing-screen')?.classList.add('hidden');
   $('app-shell')?.classList.remove('hidden');
   applyRoleUi();
@@ -191,7 +312,20 @@ async function loadAccounts() {
 async function loadEtfs() {
   const data = await api('/api/sim/etfs');
   state.etfs = data.etfs || [];
-  if (state.activeView === 'etfs') renderEtfsView();
+  if (state.activeView === 'etfs') {
+    renderEtfsView();
+    if (!state.etfChartData || state.etfChartData.etf?.symbol !== state.activeEtfSymbol) {
+      await loadActiveEtfChart(state.activeEtfSymbol);
+    }
+  }
+}
+
+async function loadActiveEtfChart(symbol = state.activeEtfSymbol) {
+  const clean = symbol || '0XAI';
+  state.activeEtfSymbol = clean;
+  state.etfChartData = await api(`/api/sim/etfs/${encodeURIComponent(clean)}/chart`);
+  renderEtfChartHeader();
+  renderEtfChart();
 }
 
 async function loadOverview() {
@@ -383,7 +517,11 @@ function renderTopBenchmarks() {
     .join('');
   bar.innerHTML = cbPill + idxPill + pills;
   $('topbar-cb-pill')?.addEventListener('click', () => switchView('bonds'));
-  $('topbar-index-pill')?.addEventListener('click', () => switchView('etfs'));
+  $('topbar-index-pill')?.addEventListener('click', () => {
+    state.activeEtfSymbol = '0XAI';
+    state.etfChartNeedsFit = true;
+    switchView('etfs');
+  });
   bar.querySelectorAll('[data-jump-symbol]').forEach((el) => {
     el.addEventListener('click', () => selectSymbol(el.dataset.jumpSymbol, true));
   });
@@ -529,17 +667,22 @@ const SMA_CONFIGS = [
   { period: 200, color: '#f472b6', label: 'SMA200' }
 ];
 
-const tv = {
-  chart: null,
-  candleSeries: null,
-  volumeSeries: null,
-  smaSeries: {},
-  bbSeries: {},
-  candles: [],
-  smaByTime: {},
-  bbByTime: {},
-  candleByTime: new Map()
-};
+function createTvState() {
+  return {
+    chart: null,
+    candleSeries: null,
+    volumeSeries: null,
+    smaSeries: {},
+    bbSeries: {},
+    candles: [],
+    smaByTime: {},
+    bbByTime: {},
+    candleByTime: new Map()
+  };
+}
+
+const tv = createTvState();
+const etfTv = createTvState();
 
 function computeSMA(candles, period) {
   const out = [];
@@ -610,26 +753,24 @@ function formatAxisTime(sec) {
   return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function renderChartLegend(timeSec = null) {
-  const legendEl = $('chart-legend-bar');
-  if (!legendEl || tv.candles.length === 0 || !state.dossier) return;
-  const c = (timeSec !== null && tv.candleByTime.get(timeSec)) || tv.candles[tv.candles.length - 1];
-  const asset = state.dossier.asset;
+function renderLegendBar(legendEl, instance, asset, smaOverlays, bbOverlays, timeSec = null) {
+  if (!legendEl || instance.candles.length === 0 || !asset) return;
+  const c = (timeSec !== null && instance.candleByTime.get(timeSec)) || instance.candles[instance.candles.length - 1];
   const cls = c.close >= c.open ? 'up' : 'down';
 
   const barDiff = c.close - c.open;
   const barPct = c.open > 0 ? (barDiff / c.open) * 100 : 0;
 
-  const smaItems = SMA_CONFIGS.filter((cfg) => state.smaOverlays[cfg.period])
+  const smaItems = SMA_CONFIGS.filter((cfg) => smaOverlays[cfg.period])
     .map((cfg) => {
-      const val = tv.smaByTime[cfg.period]?.get(c.time);
+      const val = instance.smaByTime[cfg.period]?.get(c.time);
       return `<span style="color:${cfg.color}">${cfg.label}: ${val !== undefined ? fmtDeltaPrice(val, asset) : 'n/a'}</span>`;
     })
     .join('');
 
-  const bbItems = SMA_CONFIGS.filter((cfg) => state.bbOverlays[cfg.period])
+  const bbItems = SMA_CONFIGS.filter((cfg) => bbOverlays[cfg.period])
     .map((cfg) => {
-      const b = tv.bbByTime[cfg.period]?.get(c.time);
+      const b = instance.bbByTime[cfg.period]?.get(c.time);
       return `<span style="color:${cfg.color};opacity:0.85;">BB${cfg.period}: ${b ? `${fmtDeltaPrice(b.upper, asset)} / ${fmtDeltaPrice(b.lower, asset)}` : 'n/a'}</span>`;
     })
     .join('');
@@ -642,18 +783,35 @@ function renderChartLegend(timeSec = null) {
     <span>C <strong class="${cls}">${fmtDeltaPrice(c.close, asset)}</strong></span>
     <span class="${cls}"><strong>${fmtSignedDelta(barDiff, stepDecimals(asset.pricePrecision))} (${barPct >= 0 ? '+' : ''}${barPct.toFixed(2)}%)</strong></span>
     <span>Vol <strong>${fmtNum(c.volume, stepDecimals(asset.qtyPrecision))}</strong></span>
-    <span class="muted">(${tv.candles.length} bars)</span>
+    <span class="muted">(${instance.candles.length} bars)</span>
     ${smaItems}
     ${bbItems}
   `;
 }
 
-function ensureTvChart() {
-  if (tv.chart) return;
-  const container = $('tv-chart-container');
+function renderChartLegend(timeSec = null) {
+  renderLegendBar($('chart-legend-bar'), tv, state.dossier?.asset, state.smaOverlays, state.bbOverlays, timeSec);
+}
+
+function renderEtfChartLegend(timeSec = null) {
+  const etf = state.etfChartData?.etf || state.etfs.find((e) => e.symbol === state.activeEtfSymbol);
+  if (!etf) return;
+  renderLegendBar(
+    $('etf-chart-legend-bar'),
+    etfTv,
+    { pricePrecision: 0.01, qtyPrecision: 0.01 },
+    state.etfSmaOverlays,
+    state.etfBbOverlays,
+    timeSec
+  );
+}
+
+function initTvInstance(instance, containerId, smaOverlays, bbOverlays, onCrosshair) {
+  if (instance.chart) return;
+  const container = $(containerId);
   if (!container || !window.LightweightCharts) return;
 
-  tv.chart = window.LightweightCharts.createChart(container, {
+  instance.chart = window.LightweightCharts.createChart(container, {
     width: Math.max(300, container.clientWidth),
     height: Math.max(240, container.clientHeight || 335),
     layout: {
@@ -694,7 +852,7 @@ function ensureTvChart() {
     }
   });
 
-  tv.candleSeries = tv.chart.addCandlestickSeries({
+  instance.candleSeries = instance.chart.addCandlestickSeries({
     upColor: '#16c784',
     downColor: '#ea3943',
     borderVisible: false,
@@ -702,98 +860,165 @@ function ensureTvChart() {
     wickDownColor: '#ea3943'
   });
 
-  tv.volumeSeries = tv.chart.addHistogramSeries({
+  instance.volumeSeries = instance.chart.addHistogramSeries({
     priceFormat: { type: 'volume' },
     priceScaleId: ''
   });
-  tv.volumeSeries.priceScale().applyOptions({
+  instance.volumeSeries.priceScale().applyOptions({
     scaleMargins: { top: 0.8, bottom: 0 }
   });
 
   for (const cfg of SMA_CONFIGS) {
-    tv.smaSeries[cfg.period] = tv.chart.addLineSeries({
+    instance.smaSeries[cfg.period] = instance.chart.addLineSeries({
       color: cfg.color,
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: true,
       crosshairMarkerVisible: true,
-      visible: Boolean(state.smaOverlays[cfg.period])
+      visible: Boolean(smaOverlays[cfg.period])
     });
-    tv.bbSeries[cfg.period] = {
-      upper: tv.chart.addLineSeries({
+    instance.bbSeries[cfg.period] = {
+      upper: instance.chart.addLineSeries({
         color: cfg.color,
         lineWidth: 1,
         lineStyle: 2,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
-        visible: Boolean(state.bbOverlays[cfg.period])
+        visible: Boolean(bbOverlays[cfg.period])
       }),
-      lower: tv.chart.addLineSeries({
+      lower: instance.chart.addLineSeries({
         color: cfg.color,
         lineWidth: 1,
         lineStyle: 2,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
-        visible: Boolean(state.bbOverlays[cfg.period])
+        visible: Boolean(bbOverlays[cfg.period])
       })
     };
   }
 
-  tv.chart.subscribeCrosshairMove((param) => {
-    if (param && param.time) {
-      renderChartLegend(Number(param.time));
-    } else {
-      renderChartLegend(null);
-    }
+  instance.chart.subscribeCrosshairMove((param) => {
+    onCrosshair(param && param.time ? Number(param.time) : null);
   });
 
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
-      if (!tv.chart || !container) return;
+      if (!instance.chart || !container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w > 50 && h > 50) {
-        tv.chart.resize(w, h);
+        instance.chart.resize(w, h);
       }
     });
     ro.observe(container);
   }
 }
 
-function applyChartZoomPreset(preset) {
-  if (!tv.chart || tv.candles.length === 0) return;
-  state.chartZoomPreset = preset;
-  document.querySelectorAll('.chart-ranges .btn-chip').forEach((b) => {
-    b.classList.toggle('active', b.dataset.range === preset);
-  });
+function ensureTvChart() {
+  initTvInstance(tv, 'tv-chart-container', state.smaOverlays, state.bbOverlays, renderChartLegend);
+}
 
+function ensureEtfTvChart() {
+  initTvInstance(etfTv, 'etf-tv-chart-container', state.etfSmaOverlays, state.etfBbOverlays, renderEtfChartLegend);
+}
+
+function applyZoomPresetTo(instance, preset, chipSelector) {
+  if (!instance.chart || instance.candles.length === 0) return;
+  document.querySelectorAll(chipSelector).forEach((b) => {
+    const key = b.dataset.range ?? b.dataset.etfRange;
+    b.classList.toggle('active', key === preset);
+  });
   if (preset === 'ALL') {
-    tv.chart.timeScale().fitContent();
+    instance.chart.timeScale().fitContent();
   } else {
     const count = Number(preset);
-    const total = tv.candles.length;
-    tv.chart.timeScale().setVisibleLogicalRange({
+    const total = instance.candles.length;
+    instance.chart.timeScale().setVisibleLogicalRange({
       from: Math.max(0, total - count),
       to: total + 2
     });
   }
 }
 
-function zoomChartBy(factor) {
-  if (!tv.chart || tv.candles.length === 0) return;
-  const range = tv.chart.timeScale().getVisibleLogicalRange();
+function applyChartZoomPreset(preset) {
+  state.chartZoomPreset = preset;
+  applyZoomPresetTo(tv, preset, '.chart-ranges:not(.etf-chart-ranges) .btn-chip');
+}
+
+function applyEtfChartZoomPreset(preset) {
+  state.etfChartZoomPreset = preset;
+  applyZoomPresetTo(etfTv, preset, '.etf-chart-ranges .btn-chip');
+}
+
+function zoomChartInstanceBy(instance, factor, chipSelector) {
+  if (!instance.chart || instance.candles.length === 0) return;
+  const range = instance.chart.timeScale().getVisibleLogicalRange();
   if (!range) return;
   const span = Math.max(8, range.to - range.from);
-  const nextSpan = Math.max(8, Math.min(tv.candles.length + 10, span * factor));
+  const nextSpan = Math.max(8, Math.min(instance.candles.length + 10, span * factor));
   const center = (range.from + range.to) / 2;
-  tv.chart.timeScale().setVisibleLogicalRange({
+  instance.chart.timeScale().setVisibleLogicalRange({
     from: center - nextSpan / 2,
     to: center + nextSpan / 2
   });
+  document.querySelectorAll(chipSelector).forEach((b) => b.classList.remove('active'));
+}
+
+function zoomChartBy(factor) {
   state.chartZoomPreset = null;
-  document.querySelectorAll('.chart-ranges .btn-chip').forEach((b) => b.classList.remove('active'));
+  zoomChartInstanceBy(tv, factor, '.chart-ranges:not(.etf-chart-ranges) .btn-chip');
+}
+
+function zoomEtfChartBy(factor) {
+  state.etfChartZoomPreset = null;
+  zoomChartInstanceBy(etfTv, factor, '.etf-chart-ranges .btn-chip');
+}
+
+function populateChartInstance(instance, raw, pricePrecision, smaOverlays, bbOverlays) {
+  const dec = stepDecimals(pricePrecision);
+  const candles = normalizeTvCandles(raw);
+  instance.candles = candles;
+  instance.candleByTime = new Map(candles.map((c) => [c.time, c]));
+
+  instance.candleSeries.applyOptions({
+    priceFormat: { type: 'price', precision: dec, minMove: pricePrecision }
+  });
+
+  instance.candleSeries.setData(
+    candles.map((c) => ({
+      time: c.time,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close
+    }))
+  );
+
+  instance.volumeSeries.setData(
+    candles.map((c) => ({
+      time: c.time,
+      value: c.volume,
+      color: c.close >= c.open ? 'rgba(22, 199, 132, 0.28)' : 'rgba(234, 57, 67, 0.28)'
+    }))
+  );
+
+  for (const cfg of SMA_CONFIGS) {
+    const smaData = computeSMA(candles, cfg.period);
+    instance.smaByTime[cfg.period] = new Map(smaData.map((pt) => [pt.time, pt.value]));
+    instance.smaSeries[cfg.period].setData(smaData);
+    instance.smaSeries[cfg.period].applyOptions({ visible: Boolean(smaOverlays[cfg.period]) });
+
+    const bbData = computeBollingerBands(candles, cfg.period, 2);
+    instance.bbByTime[cfg.period] = bbData.byTime;
+    if (instance.bbSeries[cfg.period]) {
+      instance.bbSeries[cfg.period].upper.setData(bbData.upper);
+      instance.bbSeries[cfg.period].lower.setData(bbData.lower);
+      instance.bbSeries[cfg.period].upper.applyOptions({ visible: Boolean(bbOverlays[cfg.period]) });
+      instance.bbSeries[cfg.period].lower.applyOptions({ visible: Boolean(bbOverlays[cfg.period]) });
+    }
+  }
 }
 
 function renderChart() {
@@ -805,48 +1030,7 @@ function renderChart() {
   if (!raw || raw.length === 0) return;
 
   const asset = state.dossier.asset;
-  const dec = stepDecimals(asset.pricePrecision);
-  const candles = normalizeTvCandles(raw);
-  tv.candles = candles;
-  tv.candleByTime = new Map(candles.map((c) => [c.time, c]));
-
-  tv.candleSeries.applyOptions({
-    priceFormat: { type: 'price', precision: dec, minMove: asset.pricePrecision }
-  });
-
-  tv.candleSeries.setData(
-    candles.map((c) => ({
-      time: c.time,
-      open: c.open,
-      high: c.high,
-      low: c.low,
-      close: c.close
-    }))
-  );
-
-  tv.volumeSeries.setData(
-    candles.map((c) => ({
-      time: c.time,
-      value: c.volume,
-      color: c.close >= c.open ? 'rgba(22, 199, 132, 0.28)' : 'rgba(234, 57, 67, 0.28)'
-    }))
-  );
-
-  for (const cfg of SMA_CONFIGS) {
-    const smaData = computeSMA(candles, cfg.period);
-    tv.smaByTime[cfg.period] = new Map(smaData.map((pt) => [pt.time, pt.value]));
-    tv.smaSeries[cfg.period].setData(smaData);
-    tv.smaSeries[cfg.period].applyOptions({ visible: Boolean(state.smaOverlays[cfg.period]) });
-
-    const bbData = computeBollingerBands(candles, cfg.period, 2);
-    tv.bbByTime[cfg.period] = bbData.byTime;
-    if (tv.bbSeries[cfg.period]) {
-      tv.bbSeries[cfg.period].upper.setData(bbData.upper);
-      tv.bbSeries[cfg.period].lower.setData(bbData.lower);
-      tv.bbSeries[cfg.period].upper.applyOptions({ visible: Boolean(state.bbOverlays[cfg.period]) });
-      tv.bbSeries[cfg.period].lower.applyOptions({ visible: Boolean(state.bbOverlays[cfg.period]) });
-    }
-  }
+  populateChartInstance(tv, raw, asset.pricePrecision, state.smaOverlays, state.bbOverlays);
 
   const chartKey = `${asset.symbol}:${state.chartInterval}`;
   if (state.chartNeedsFit || state.lastChartKey !== chartKey) {
@@ -858,13 +1042,308 @@ function renderChart() {
   renderChartLegend(null);
 }
 
+function renderEtfChartHeader() {
+  const etf = state.etfChartData?.etf || state.etfs.find((e) => e.symbol === state.activeEtfSymbol);
+  if (!etf) return;
+  if ($('etf-chart-symbol')) $('etf-chart-symbol').textContent = etf.symbol;
+  if ($('etf-chart-name')) $('etf-chart-name').textContent = etf.name;
+  if ($('etf-chart-nav')) $('etf-chart-nav').textContent = fmtDelta(etf.nav, 2);
+  if ($('etf-chart-change')) {
+    const sign = etf.changePct >= 0 ? '+' : '';
+    const el = $('etf-chart-change');
+    el.textContent = `${fmtSignedDelta(etf.changeDelta, 2)} (${sign}${etf.changePct.toFixed(2)}%)`;
+    el.className = `mono small ${etf.changePct >= 0 ? 'up' : 'down'}`;
+  }
+  if ($('etf-chart-vault')) {
+    $('etf-chart-vault').textContent = `${etf.collateralRatioPct}% Vaulted · ${etf.constituentsCount} Holdings`;
+  }
+  const raw = state.etfChartInterval === '1m' ? state.etfChartData?.candles1m : state.etfChartData?.candles15m;
+  if ($('etf-chart-highlow') && raw && raw.length > 0) {
+    const hi = Math.max(...raw.map((c) => Number(c.high)));
+    const lo = Math.min(...raw.map((c) => Number(c.low)));
+    $('etf-chart-highlow').textContent = `Range: ${fmtDelta(hi, 2)} / ${fmtDelta(lo, 2)}`;
+  }
+}
+
+function renderEtfChart() {
+  if (!state.etfChartData) return;
+  ensureEtfTvChart();
+  if (!etfTv.chart) return;
+
+  const raw = state.etfChartInterval === '1m' ? state.etfChartData.candles1m : state.etfChartData.candles15m;
+  if (!raw || raw.length === 0) return;
+
+  populateChartInstance(etfTv, raw, 0.01, state.etfSmaOverlays, state.etfBbOverlays);
+
+  const chartKey = `${state.activeEtfSymbol}:${state.etfChartInterval}`;
+  if (state.etfChartNeedsFit || state.lastEtfChartKey !== chartKey) {
+    state.lastEtfChartKey = chartKey;
+    state.etfChartNeedsFit = false;
+    applyEtfChartZoomPreset(state.etfChartZoomPreset || 'ALL');
+  }
+
+  renderEtfChartLegend(null);
+}
+
+function getLivePriceForOrder(symbol, fallbackPrice = null) {
+  const m = state.overview?.markets?.find((x) => x.symbol === symbol);
+  return {
+    currentPrice: m ? Number(m.currentPrice) : Number(fallbackPrice ?? 0),
+    pricePrecision: m?.pricePrecision ?? 0.01
+  };
+}
+
+async function cancelAllUserOrders(symbol = null) {
+  const res = await api('/api/sim/orders/cancel-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(symbol ? { symbol } : {})
+  });
+  showToast(
+    res.totalCancelled > 0
+      ? `Cancelled ${res.totalCancelled} pending order${res.totalCancelled === 1 ? '' : 's'}`
+      : 'No pending orders to cancel',
+    res.totalCancelled > 0 ? 'info' : 'info'
+  );
+  await Promise.all([loadActiveAsset(), loadOverview(), loadPortfolio()]);
+  return res;
+}
+
+function renderPendingOrdersTable(container, { showCancelAllBar = false } = {}) {
+  if (!container) return 0;
+  const orders = state.portfolio?.openOrders || [];
+  const brackets = (state.portfolio?.spotBrackets || []).filter((b) => !b.entryOrderId && !b.tpOrderId);
+  const backOrders = (state.portfolio?.queuedBackOrders || []).filter(
+    (q) => q.status === 'QUEUED' || q.status === 'SCHEDULED'
+  );
+  const totalCount = orders.length + brackets.length + backOrders.length;
+
+  if (totalCount === 0) {
+    container.innerHTML = '<div class="muted">No pending or queued orders on this account.</div>';
+    return 0;
+  }
+
+  const barHtml = showCancelAllBar
+    ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+         <span class="small muted">Showing ${totalCount} pending order${totalCount === 1 ? '' : 's'} with live % divergence</span>
+         <button type="button" class="btn btn-danger btn-sm" id="btn-trade-cancel-all">Cancel All Orders</button>
+       </div>`
+    : '';
+
+  const openHtml =
+    orders.length > 0
+      ? `
+      <table>
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Side</th>
+            <th>Current (Δ)</th>
+            <th>Limit (Δ)</th>
+            <th>% Divergence</th>
+            <th>TP / Stop-Loss</th>
+            <th>Remaining</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${orders
+            .map((o) => {
+              const live = getLivePriceForOrder(o.symbol, o.currentPrice);
+              const curPrice = live.currentPrice;
+              const divPct = curPrice > 0 ? ((o.price - curPrice) / curPrice) * 100 : Number(o.divergencePct || 0);
+              const divSign = divPct >= 0 ? '+' : '';
+              const divCls = divPct > 0.01 ? 'up' : divPct < -0.01 ? 'down' : 'muted';
+              const prec = o.pricePrecision || live.pricePrecision || 0.01;
+              const dec = stepDecimals(prec);
+              const exitTags = [];
+              if (o.takeProfitPrice !== null && o.takeProfitPrice !== undefined && o.side === 'BUY') {
+                exitTags.push(`Limit Sell ${fmtDelta(o.takeProfitPrice, dec)}`);
+              }
+              if (o.stopLossPrice !== null && o.stopLossPrice !== undefined) {
+                exitTags.push(`SL ${fmtDelta(o.stopLossPrice, dec)}`);
+              }
+              return `
+              <tr>
+                <td><strong data-jump="${o.symbol}" style="cursor:pointer;color:#93c5fd;">${o.symbol}</strong></td>
+                <td class="${o.side === 'BUY' ? 'up' : 'down'}">${o.side}</td>
+                <td class="mono">${fmtDelta(curPrice, dec)}</td>
+                <td class="mono">${fmtDelta(o.price, dec)}</td>
+                <td class="mono ${divCls}"><strong>${divSign}${divPct.toFixed(2)}%</strong></td>
+                <td class="mono small muted">${exitTags.length ? exitTags.join(' · ') : '—'}</td>
+                <td class="mono">${o.remaining} / ${o.quantity}</td>
+                <td><span class="badge">${o.status}</span></td>
+                <td><button type="button" class="btn btn-danger btn-sm" data-cancel-order="${o.orderId}" data-cancel-sym="${o.symbol}">Cancel</button></td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>`
+      : '';
+
+  const slOnlyHtml =
+    brackets.length > 0
+      ? `
+      <div class="small muted" style="margin:${orders.length > 0 ? '10px' : '0'} 0 6px;font-weight:700;">
+        Active Stop-Loss Protections
+      </div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Current (Δ)</th><th>Stop-Loss</th><th>% Divergence</th><th>Qty</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          ${brackets
+            .map((b) => {
+              const live = getLivePriceForOrder(b.symbol);
+              const curPrice = live.currentPrice;
+              const dec = stepDecimals(live.pricePrecision);
+              const divPct = curPrice > 0 && b.stopLossPrice ? ((b.stopLossPrice - curPrice) / curPrice) * 100 : 0;
+              const divSign = divPct >= 0 ? '+' : '';
+              return `
+              <tr>
+                <td><strong data-jump="${b.symbol}" style="cursor:pointer;color:#93c5fd;">${b.symbol}</strong></td>
+                <td class="mono">${fmtDelta(curPrice, dec)}</td>
+                <td class="mono down">${fmtDelta(b.stopLossPrice, dec)}</td>
+                <td class="mono down"><strong>${divSign}${divPct.toFixed(2)}%</strong></td>
+                <td class="mono">${b.remainingQty}</td>
+                <td><span class="badge">${b.status}</span></td>
+                <td><button type="button" class="btn btn-danger btn-sm" data-cancel-bracket="${b.bracketId}">Cancel SL</button></td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>`
+      : '';
+
+  const backHtml =
+    backOrders.length > 0
+      ? `
+      <div class="small muted" style="margin:${orders.length > 0 || brackets.length > 0 ? '10px' : '0'} 0 6px;font-weight:700;">
+        After-Hours FIFO Queue (Processes 7:00–7:45 AM EST)
+      </div>
+      <table>
+        <thead><tr><th>Queue #</th><th>Type</th><th>Symbol</th><th>Details</th><th>% Divergence</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          ${backOrders
+            .map((q) => {
+              const p = q.payload || {};
+              const live = getLivePriceForOrder(q.symbol);
+              const curPrice = live.currentPrice;
+              const limitP = p.type === 'LIMIT' && Number(p.price) > 0 ? Number(p.price) : null;
+              const divPct = limitP && curPrice > 0 ? ((limitP - curPrice) / curPrice) * 100 : null;
+              const divText = divPct !== null ? `${divPct >= 0 ? '+' : ''}${divPct.toFixed(2)}%` : '—';
+              const exitNote = [
+                p.takeProfitPrice ? `TP Δ${p.takeProfitPrice}` : null,
+                p.stopLossPrice ? `SL Δ${p.stopLossPrice}` : null
+              ]
+                .filter(Boolean)
+                .join(' ');
+              const detail =
+                q.orderKind === 'SPOT'
+                  ? `${p.side} ${p.quantity} ${p.type === 'LIMIT' ? `@ Δ${p.price}` : '(MKT)'}${exitNote ? ` [${exitNote}]` : ''}`
+                  : q.orderKind === 'MARGIN_OPEN'
+                    ? `${p.side} ${p.leverage}x · Qty ${p.quantity}${exitNote ? ` [${exitNote}]` : ''}`
+                    : q.orderKind === 'INDEX_BUY'
+                      ? `Invest Δ${p.amountDelta}`
+                      : q.orderKind === 'INDEX_SELL'
+                        ? `Redeem ${p.shares} units`
+                        : `Close ${p.positionId}`;
+              return `
+              <tr>
+                <td class="mono">#${q.queueId}</td>
+                <td><span class="badge">${q.orderKind}</span></td>
+                <td><strong data-jump="${q.symbol}" style="cursor:pointer;color:#93c5fd;">${q.symbol}</strong></td>
+                <td class="mono small">${detail}</td>
+                <td class="mono ${divPct !== null ? (divPct >= 0 ? 'up' : 'down') : 'muted'}">${divText}</td>
+                <td><span class="badge">${q.status}</span></td>
+                <td><button type="button" class="btn btn-danger btn-sm" data-cancel-backorder="${q.queueId}">Cancel</button></td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>`
+      : '';
+
+  container.innerHTML = barHtml + openHtml + slOnlyHtml + backHtml;
+
+  container.querySelector('#btn-trade-cancel-all')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    try {
+      btn.disabled = true;
+      await cancelAllUserOrders();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  container.querySelectorAll('[data-jump]').forEach((el) => {
+    el.addEventListener('click', () => selectSymbol(el.dataset.jump, true));
+  });
+
+  container.querySelectorAll('[data-cancel-order]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        await api(`/api/v3/order?symbol=${btn.dataset.cancelSym}&orderId=${btn.dataset.cancelOrder}`, {
+          method: 'DELETE'
+        });
+        showToast(`Cancelled order #${btn.dataset.cancelOrder}`, 'info');
+        await Promise.all([loadActiveAsset(), loadOverview(), loadPortfolio()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-cancel-bracket]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        await api('/api/sim/brackets/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bracketId: btn.dataset.cancelBracket })
+        });
+        showToast('Cancelled stop-loss protection', 'info');
+        await Promise.all([loadActiveAsset(), loadOverview(), loadPortfolio()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-cancel-backorder]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        await api('/api/sim/backorders/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queueId: Number(btn.dataset.cancelBackorder) })
+        });
+        showToast(`Cancelled queued back-order #${btn.dataset.cancelBackorder}`, 'info');
+        await Promise.all([loadOverview(), loadPortfolio()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  return totalCount;
+}
+
 function renderActivityTab() {
   const container = $('activity-body');
   if (state.portfolio) {
     const pendingBackOrders = (state.portfolio.queuedBackOrders || []).filter(
       (q) => q.status === 'QUEUED' || q.status === 'SCHEDULED'
     );
-    $('open-orders-count').textContent = state.portfolio.openOrders.length + pendingBackOrders.length;
+    const bracketsCount = (state.portfolio.spotBrackets || []).filter((b) => !b.entryOrderId && !b.tpOrderId).length;
+    $('open-orders-count').textContent = state.portfolio.openOrders.length + bracketsCount + pendingBackOrders.length;
     const mCountEl = $('open-margin-count');
     if (mCountEl) mCountEl.textContent = (state.portfolio.openMarginPositions || []).length;
   }
@@ -884,6 +1363,7 @@ function renderActivityTab() {
             <th>Qty</th>
             <th>Entry</th>
             <th>Mark</th>
+            <th>TP / SL</th>
             <th>Liq. Price</th>
             <th>Collateral</th>
             <th>Borrow APY</th>
@@ -894,19 +1374,25 @@ function renderActivityTab() {
         <tbody>
           ${positions
             .map(
-              (p) => `
+              (p) => {
+                const tpSlParts = [];
+                if (p.takeProfitPrice !== null && p.takeProfitPrice !== undefined) tpSlParts.push(`TP ${fmtDelta(p.takeProfitPrice, 2)}`);
+                if (p.stopLossPrice !== null && p.stopLossPrice !== undefined) tpSlParts.push(`SL ${fmtDelta(p.stopLossPrice, 2)}`);
+                return `
               <tr>
                 <td><strong>${p.symbol}</strong></td>
                 <td class="${p.side === 'LONG' ? 'up' : 'down'}"><strong>${p.side} ${p.leverage}x</strong></td>
                 <td class="mono">${p.quantity}</td>
                 <td class="mono">${fmtDelta(p.entryPrice, 2)}</td>
                 <td class="mono">${fmtDelta(p.markPrice, 2)}</td>
+                <td class="mono small">${tpSlParts.length ? tpSlParts.join(' · ') : '—'}</td>
                 <td class="mono" style="color:var(--amber);"><strong>${fmtDelta(p.liquidationPrice, 2)}</strong></td>
                 <td class="mono">${fmtDelta(p.collateralDelta, 2)}</td>
                 <td class="mono">${Number(p.liveBorrowRatePct ?? p.borrowRatePct).toFixed(2)}%</td>
                 <td class="mono ${p.unrealizedPnlDelta >= 0 ? 'up' : 'down'}">${fmtSignedDelta(p.unrealizedPnlDelta, 2)} (${p.roePct >= 0 ? '+' : ''}${p.roePct.toFixed(1)}%)</td>
                 <td><button class="btn btn-danger btn-sm" data-close-margin="${p.positionId}">${p.side === 'SHORT' ? 'Cover' : 'Close'}</button></td>
-              </tr>`
+              </tr>`;
+              }
             )
             .join('')}
         </tbody>
@@ -968,103 +1454,7 @@ function renderActivityTab() {
       </table>
     `;
   } else if (state.activeSubTab === 'open-orders') {
-    const orders = state.portfolio?.openOrders || [];
-    const backOrders = (state.portfolio?.queuedBackOrders || []).filter(
-      (q) => q.status === 'QUEUED' || q.status === 'SCHEDULED'
-    );
-    if (orders.length === 0 && backOrders.length === 0) {
-      container.innerHTML = '<div class="muted">No open or queued orders on this account.</div>';
-      return;
-    }
-    const openHtml =
-      orders.length > 0
-        ? `
-      <table>
-        <thead><tr><th>Symbol</th><th>Side</th><th>Price (Δ)</th><th>Remaining</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          ${orders
-            .map(
-              (o) => `
-              <tr>
-                <td><strong>${o.symbol}</strong></td>
-                <td class="${o.side === 'BUY' ? 'up' : 'down'}">${o.side}</td>
-                <td class="mono">${o.price}</td>
-                <td class="mono">${o.remaining} / ${o.quantity}</td>
-                <td><span class="badge">${o.status}</span></td>
-                <td><button class="btn btn-danger btn-sm" data-cancel-order="${o.orderId}" data-cancel-sym="${o.symbol}">Cancel</button></td>
-              </tr>`
-            )
-            .join('')}
-        </tbody>
-      </table>`
-        : '';
-
-    const backHtml =
-      backOrders.length > 0
-        ? `
-      <div class="small muted" style="margin:${orders.length > 0 ? '10px' : '0'} 0 6px;font-weight:700;">
-        After-Hours FIFO Queue (Processes 7:00–7:45 AM EST)
-      </div>
-      <table>
-        <thead><tr><th>Queue #</th><th>Type</th><th>Symbol</th><th>Details</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-          ${backOrders
-            .map((q) => {
-              const p = q.payload || {};
-              const detail =
-                q.orderKind === 'SPOT'
-                  ? `${p.side} ${p.quantity} ${p.type === 'LIMIT' ? `@ Δ${p.price}` : '(MKT)'}`
-                  : q.orderKind === 'MARGIN_OPEN'
-                    ? `${p.side} ${p.leverage}x · Qty ${p.quantity}`
-                    : q.orderKind === 'INDEX_BUY'
-                      ? `Invest Δ${p.amountDelta}`
-                      : q.orderKind === 'INDEX_SELL'
-                        ? `Redeem ${p.shares} units`
-                        : `Close ${p.positionId}`;
-              return `
-              <tr>
-                <td class="mono">#${q.queueId}</td>
-                <td><span class="badge">${q.orderKind}</span></td>
-                <td><strong>${q.symbol}</strong></td>
-                <td class="mono small">${detail}</td>
-                <td><span class="badge">${q.status}</span></td>
-                <td><button class="btn btn-danger btn-sm" data-cancel-backorder="${q.queueId}">Cancel</button></td>
-              </tr>`;
-            })
-            .join('')}
-        </tbody>
-      </table>`
-        : '';
-
-    container.innerHTML = openHtml + backHtml;
-    container.querySelectorAll('[data-cancel-order]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        try {
-          await api(`/api/v3/order?symbol=${btn.dataset.cancelSym}&orderId=${btn.dataset.cancelOrder}`, {
-            method: 'DELETE'
-          });
-          showToast(`Cancelled order #${btn.dataset.cancelOrder}`, 'info');
-          await Promise.all([loadActiveAsset(), loadPortfolio()]);
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
-    });
-    container.querySelectorAll('[data-cancel-backorder]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        try {
-          await api('/api/sim/backorders/cancel', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ queueId: Number(btn.dataset.cancelBackorder) })
-          });
-          showToast(`Cancelled queued back-order #${btn.dataset.cancelBackorder}`, 'info');
-          await Promise.all([loadOverview(), loadPortfolio()]);
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
-    });
+    renderPendingOrdersTable(container, { showCancelAllBar: true });
   } else if (state.activeSubTab === 'my-trades') {
     const trades = state.portfolio?.recentTrades || [];
     if (trades.length === 0) {
@@ -1118,9 +1508,7 @@ function syncTicketBounds() {
   if (!state.dossier) return;
   const { asset, market } = state.dossier;
   const dec = stepDecimals(asset.pricePrecision);
-  const minP = (market.currentPrice * 0.95).toFixed(dec);
-  const maxP = (market.currentPrice * 1.05).toFixed(dec);
-  $('band-bounds-hint').textContent = `Price Collar: Δ${minP}–Δ${maxP}`;
+  $('band-bounds-hint').textContent = `Last: ${fmtDeltaPrice(market.currentPrice, asset)} · Any Limit Price`;
 
   const priceInput = $('order-price');
   if (!priceInput.value || priceInput.dataset.symbol !== asset.symbol) {
@@ -1163,6 +1551,50 @@ function renderLeverageButtons() {
   });
 }
 
+function syncBracketInputsUi() {
+  const group = $('bracket-inputs-group');
+  if (!group) return;
+  const grid = $('bracket-grid');
+  const tpWrap = $('order-tp-wrap');
+  const tpLabel = $('order-tp-label');
+  const slLabel = $('order-sl-label');
+  const hint = $('bracket-box-hint');
+
+  if (state.tradeMode === 'SPOT') {
+    if (state.orderSide === 'SELL' && state.orderType === 'MARKET') {
+      group.classList.add('hidden');
+      return;
+    }
+    group.classList.remove('hidden');
+    if (state.orderSide === 'SELL') {
+      tpWrap?.classList.add('hidden');
+      grid?.classList.add('single-col');
+      if (slLabel) slLabel.textContent = 'Stop-Loss (Δ)';
+      if (hint) hint.textContent = 'Triggers market exit if price hits SL';
+    } else {
+      tpWrap?.classList.remove('hidden');
+      grid?.classList.remove('single-col');
+      if (tpLabel) tpLabel.textContent = 'Limit Sell / TP (Δ)';
+      if (slLabel) slLabel.textContent = 'Stop-Loss (Δ)';
+      if (hint) hint.textContent = 'Placed together with buy';
+    }
+    return;
+  }
+
+  group.classList.remove('hidden');
+  tpWrap?.classList.remove('hidden');
+  grid?.classList.remove('single-col');
+  if (state.tradeMode === 'MARGIN_LONG') {
+    if (tpLabel) tpLabel.textContent = 'Limit Sell / TP (Δ)';
+    if (slLabel) slLabel.textContent = 'Stop-Loss (Δ)';
+    if (hint) hint.textContent = 'Above / below entry';
+  } else {
+    if (tpLabel) tpLabel.textContent = 'Limit Cover / TP (Δ)';
+    if (slLabel) slLabel.textContent = 'Stop-Loss (Δ)';
+    if (hint) hint.textContent = 'Below / above entry';
+  }
+}
+
 function syncTradeModeUi() {
   const isSpot = state.tradeMode === 'SPOT';
   document.querySelectorAll('[data-trade-mode]').forEach((b) => {
@@ -1175,6 +1607,7 @@ function syncTradeModeUi() {
   $('price-input-group')?.classList.toggle('hidden', !isSpot || state.orderType === 'MARKET');
   $('order-price').required = isSpot && state.orderType === 'LIMIT';
 
+  syncBracketInputsUi();
   if (!isSpot) {
     renderLeverageButtons();
   }
@@ -1528,6 +1961,7 @@ function renderInterconnectionMap() {
 
 function renderEtfsView() {
   const grid = $('etfs-grid');
+  const pillsEl = $('etf-selector-pills');
   if (!grid) return;
   if ($('etf-cash-avail') && state.portfolio) {
     $('etf-cash-avail').textContent = `Available Cash: ${fmtDelta(state.portfolio.cashDelta.available, 2)}`;
@@ -1538,12 +1972,44 @@ function renderEtfsView() {
     return;
   }
 
+  if (!etfs.some((e) => e.symbol === state.activeEtfSymbol)) {
+    state.activeEtfSymbol = etfs[0].symbol;
+  }
+
+  if (pillsEl) {
+    pillsEl.innerHTML = etfs
+      .map((e) => {
+        const active = e.symbol === state.activeEtfSymbol ? 'active' : '';
+        const cls = e.changePct >= 0 ? 'up' : 'down';
+        const sign = e.changePct >= 0 ? '+' : '';
+        return `
+          <button type="button" class="etf-pill-btn ${active}" data-select-etf-pill="${e.symbol}">
+            <strong>${e.symbol}</strong>
+            <span class="mono">${fmtDelta(e.nav, 2)}</span>
+            <span class="mono small ${cls}">${sign}${e.changePct.toFixed(2)}%</span>
+          </button>
+        `;
+      })
+      .join('');
+    pillsEl.querySelectorAll('[data-select-etf-pill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.etfChartNeedsFit = true;
+        state.activeEtfSymbol = btn.dataset.selectEtfPill;
+        renderEtfsView();
+        loadActiveEtfChart(state.activeEtfSymbol);
+      });
+    });
+  }
+
+  renderEtfChartHeader();
+
   grid.innerHTML = etfs
     .map((e) => {
       const cls = e.changePct >= 0 ? 'up' : 'down';
       const sign = e.changePct >= 0 ? '+' : '';
+      const activeCard = e.symbol === state.activeEtfSymbol ? 'active' : '';
       return `
-        <div class="etf-card">
+        <div class="etf-card ${activeCard}">
           <div class="etf-card-top">
             <div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1587,11 +2053,22 @@ function renderEtfsView() {
             <input type="number" class="etf-buy-input" data-etf-input="${e.symbol}" min="10" step="100" value="2500" style="width:110px;" />
             <button type="button" class="btn btn-buy btn-sm" data-buy-etf="${e.symbol}">Buy ${e.symbol}</button>
             <button type="button" class="btn btn-sell btn-sm" data-sell-etf="${e.symbol}" data-user-shares="${e.userShares || 0}" ${(e.userShares || 0) <= 0 ? 'disabled' : ''}>Redeem All</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-chart-etf="${e.symbol}" style="margin-left:auto;">Chart</button>
           </div>
         </div>
       `;
     })
     .join('');
+
+  grid.querySelectorAll('[data-chart-etf]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.activeEtfSymbol = btn.dataset.chartEtf;
+      state.etfChartNeedsFit = true;
+      renderEtfsView();
+      await loadActiveEtfChart(state.activeEtfSymbol);
+      $('etf-chart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  });
 
   grid.querySelectorAll('[data-buy-etf]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1772,6 +2249,14 @@ function renderPortfolioView() {
     etfHoldingsHtml +
     marginHoldingsHtml +
     bondHoldingsHtml;
+
+  const pendingBody = $('port-pending-orders-body');
+  if (pendingBody) {
+    const pendingCount = renderPendingOrdersTable(pendingBody, { showCancelAllBar: false });
+    if ($('port-pending-count')) $('port-pending-count').textContent = pendingCount;
+    const cancelAllBtn = $('btn-port-cancel-all');
+    if (cancelAllBtn) cancelAllBtn.disabled = pendingCount === 0;
+  }
 
   const p2pTable = $('p2p-history-table');
   if (p2pTable) {
@@ -2509,7 +2994,10 @@ function switchView(viewName) {
     if (tv.chart && c && c.clientWidth > 50) tv.chart.resize(c.clientWidth, c.clientHeight || 335);
   }
   if (viewName === 'etfs') {
-    Promise.all([loadEtfs(), loadPortfolio()]);
+    Promise.all([loadEtfs(), loadActiveEtfChart(state.activeEtfSymbol), loadPortfolio()]).then(() => {
+      const c = $('etf-tv-chart-container');
+      if (etfTv.chart && c && c.clientWidth > 50) etfTv.chart.resize(c.clientWidth, c.clientHeight || 340);
+    });
   }
   if (viewName === 'bonds') {
     Promise.all([loadCentralBankAndBonds(true), loadPortfolio()]);
@@ -2528,6 +3016,8 @@ async function selectSymbol(symbol, jumpToTrade = false) {
   state.mapFocusSymbol = symbol;
   state.chartNeedsFit = true;
   $('order-price').dataset.symbol = '';
+  if ($('order-tp-price')) $('order-tp-price').value = '';
+  if ($('order-sl-price')) $('order-sl-price').value = '';
   if (jumpToTrade && state.activeView !== 'trade') {
     switchView('trade');
   }
@@ -2570,6 +3060,7 @@ function connectSSE() {
 
   const handleUpdate = async () => {
     await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
+    if (state.activeView === 'etfs') await Promise.all([loadEtfs(), loadActiveEtfChart(state.activeEtfSymbol)]);
     if (state.activeView === 'teacher') await loadTeacherData();
     if (state.activeView === 'portfolio') await loadLeaderboard();
   };
@@ -2607,6 +3098,35 @@ function connectSSE() {
         `Liquidated ${data.position.side} ${data.position.leverage}x ${data.position.symbol} @ ${fmtDelta(data.position.closePrice, 2)}`,
         'error'
       );
+    } else if (data.action === 'CLOSED_TP' && data.accountId === state.activeAccountId) {
+      showToast(
+        `Take-Profit hit: ${data.position.side} ${data.position.symbol} closed @ ${fmtDelta(data.position.closePrice, 2)}`,
+        'success'
+      );
+    } else if (data.action === 'CLOSED_SL' && data.accountId === state.activeAccountId) {
+      showToast(
+        `Stop-Loss hit: ${data.position.side} ${data.position.symbol} closed @ ${fmtDelta(data.position.closePrice, 2)}`,
+        'info'
+      );
+    }
+    await Promise.all([loadPortfolio(), loadOverview(), loadActiveAsset()]);
+  });
+  es.addEventListener('bracket', async (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (data.action === 'TRIGGERED_SL' && data.accountId === state.activeAccountId && data.bracket) {
+        showToast(
+          `Spot Stop-Loss executed: ${data.bracket.symbol} @ ${fmtDelta(data.bracket.triggerPrice, 2)}`,
+          'info'
+        );
+      } else if (data.action === 'FILLED_TP' && data.accountId === state.activeAccountId && data.bracket) {
+        showToast(
+          `Limit Sell Take-Profit filled on ${data.bracket.symbol} — Stop-Loss disarmed`,
+          'success'
+        );
+      }
+    } catch {
+      // ignore
     }
     await Promise.all([loadPortfolio(), loadOverview(), loadActiveAsset()]);
   });
@@ -2683,17 +3203,17 @@ function bindEvents() {
     switchView('interconnections');
   });
 
-  document.querySelectorAll('.chart-intervals .btn-chip').forEach((btn) => {
+  document.querySelectorAll('.chart-intervals:not(.etf-chart-intervals) .btn-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.chartInterval = btn.dataset.interval;
       state.chartNeedsFit = true;
-      document.querySelectorAll('.chart-intervals .btn-chip').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.chart-intervals:not(.etf-chart-intervals) .btn-chip').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       renderChart();
     });
   });
 
-  document.querySelectorAll('.chart-ranges .btn-chip').forEach((btn) => {
+  document.querySelectorAll('.chart-ranges:not(.etf-chart-ranges) .btn-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyChartZoomPreset(btn.dataset.range);
     });
@@ -2715,7 +3235,7 @@ function bindEvents() {
     );
   });
 
-  document.querySelectorAll('.sma-toggles .sma-chip').forEach((btn) => {
+  document.querySelectorAll('.sma-toggles:not(.etf-sma-toggles) .sma-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       const period = Number(btn.dataset.sma);
       state.smaOverlays[period] = !state.smaOverlays[period];
@@ -2727,7 +3247,7 @@ function bindEvents() {
     });
   });
 
-  document.querySelectorAll('.sma-toggles .bb-chip').forEach((btn) => {
+  document.querySelectorAll('.sma-toggles:not(.etf-sma-toggles) .bb-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       const period = Number(btn.dataset.bb);
       state.bbOverlays[period] = !state.bbOverlays[period];
@@ -2737,6 +3257,59 @@ function bindEvents() {
         tv.bbSeries[period].lower.applyOptions({ visible: Boolean(state.bbOverlays[period]) });
       }
       renderChartLegend(null);
+    });
+  });
+
+  // ETF Interactive Chart Controls
+  document.querySelectorAll('.etf-chart-intervals .btn-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.etfChartInterval = btn.dataset.etfInterval;
+      state.etfChartNeedsFit = true;
+      document.querySelectorAll('.etf-chart-intervals .btn-chip').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderEtfChartHeader();
+      renderEtfChart();
+    });
+  });
+
+  document.querySelectorAll('.etf-chart-ranges .btn-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyEtfChartZoomPreset(btn.dataset.etfRange);
+    });
+  });
+
+  $('btn-etf-zoom-in')?.addEventListener('click', () => zoomEtfChartBy(0.7));
+  $('btn-etf-zoom-out')?.addEventListener('click', () => zoomEtfChartBy(1.4));
+  $('btn-etf-zoom-fit')?.addEventListener('click', () => applyEtfChartZoomPreset('ALL'));
+  $('btn-etf-export-csv')?.addEventListener('click', () => {
+    triggerCsvDownload(
+      `/api/sim/etfs/${encodeURIComponent(state.activeEtfSymbol)}/csv?interval=${encodeURIComponent(state.etfChartInterval)}`,
+      `${state.activeEtfSymbol} (${state.etfChartInterval})`
+    );
+  });
+
+  document.querySelectorAll('.etf-sma-toggles .sma-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const period = Number(btn.dataset.etfSma);
+      state.etfSmaOverlays[period] = !state.etfSmaOverlays[period];
+      btn.classList.toggle('active', state.etfSmaOverlays[period]);
+      if (etfTv.smaSeries[period]) {
+        etfTv.smaSeries[period].applyOptions({ visible: Boolean(state.etfSmaOverlays[period]) });
+      }
+      renderEtfChartLegend(null);
+    });
+  });
+
+  document.querySelectorAll('.etf-sma-toggles .bb-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const period = Number(btn.dataset.etfBb);
+      state.etfBbOverlays[period] = !state.etfBbOverlays[period];
+      btn.classList.toggle('active', state.etfBbOverlays[period]);
+      if (etfTv.bbSeries[period]) {
+        etfTv.bbSeries[period].upper.applyOptions({ visible: Boolean(state.etfBbOverlays[period]) });
+        etfTv.bbSeries[period].lower.applyOptions({ visible: Boolean(state.etfBbOverlays[period]) });
+      }
+      renderEtfChartLegend(null);
     });
   });
 
@@ -2804,6 +3377,7 @@ function bindEvents() {
       state.orderSide = btn.dataset.side;
       document.querySelectorAll('.side-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
+      syncBracketInputsUi();
       updateTicketButtonText();
       syncTicketAvailable();
     });
@@ -2816,6 +3390,7 @@ function bindEvents() {
       btn.classList.add('active');
       $('price-input-group').classList.toggle('hidden', state.orderType === 'MARKET');
       $('order-price').required = state.orderType === 'LIMIT';
+      syncBracketInputsUi();
       recalcTicketTotal();
     });
   });
@@ -2837,6 +3412,11 @@ function bindEvents() {
   $('order-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      const rawTp = $('order-tp-price')?.value;
+      const rawSl = $('order-sl-price')?.value;
+      const takeProfitPrice = rawTp !== undefined && rawTp !== '' ? Number(rawTp) : undefined;
+      const stopLossPrice = rawSl !== undefined && rawSl !== '' ? Number(rawSl) : undefined;
+
       if (state.tradeMode === 'MARGIN_LONG' || state.tradeMode === 'SHORT') {
         const res = await api('/api/sim/margin/open', {
           method: 'POST',
@@ -2845,18 +3425,28 @@ function bindEvents() {
             symbol: state.activeSymbol,
             side: state.tradeMode === 'MARGIN_LONG' ? 'LONG' : 'SHORT',
             leverage: state.marginLeverage,
-            quantity: Number($('order-qty').value)
+            quantity: Number($('order-qty').value),
+            takeProfitPrice,
+            stopLossPrice
           })
         });
         if (res.queued) {
           showToast(res.message, 'info');
         } else {
           const p = res.position;
+          const exitInfo = [
+            p.takeProfitPrice ? `TP ${fmtDelta(p.takeProfitPrice, 2)}` : null,
+            p.stopLossPrice ? `SL ${fmtDelta(p.stopLossPrice, 2)}` : null
+          ]
+            .filter(Boolean)
+            .join(', ');
           showToast(
-            `Opened ${p.side} ${p.leverage}x ${p.symbol} @ ${fmtDelta(p.entryPrice, 2)} (Liq: ${fmtDelta(p.liquidationPrice, 2)})`,
+            `Opened ${p.side} ${p.leverage}x ${p.symbol} @ ${fmtDelta(p.entryPrice, 2)} (Liq: ${fmtDelta(p.liquidationPrice, 2)}${exitInfo ? ` | ${exitInfo}` : ''})`,
             'success'
           );
         }
+        if ($('order-tp-price')) $('order-tp-price').value = '';
+        if ($('order-sl-price')) $('order-sl-price').value = '';
         await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
         return;
       }
@@ -2866,7 +3456,9 @@ function bindEvents() {
         side: state.orderSide,
         type: state.orderType,
         quantity: Number($('order-qty').value),
-        price: state.orderType === 'LIMIT' ? Number($('order-price').value) : undefined
+        price: state.orderType === 'LIMIT' ? Number($('order-price').value) : undefined,
+        takeProfitPrice: state.orderSide === 'BUY' ? takeProfitPrice : undefined,
+        stopLossPrice: state.orderSide === 'BUY' || state.orderType === 'LIMIT' ? stopLossPrice : undefined
       };
       const res = await api('/api/v3/order', {
         method: 'POST',
@@ -2876,12 +3468,20 @@ function bindEvents() {
       if (res.queued) {
         showToast(res.message, 'info');
       } else {
+        const exitTags = [
+          payload.takeProfitPrice ? `Limit Sell ${fmtDelta(payload.takeProfitPrice, 2)}` : null,
+          payload.stopLossPrice ? `SL ${fmtDelta(payload.stopLossPrice, 2)}` : null
+        ]
+          .filter(Boolean)
+          .join(' · ');
         const fillMsg =
           res.fills && res.fills.length > 0
-            ? `Executed ${res.executedQty} ${state.activeSymbol}`
-            : `Placed ${res.side} limit order @ ${fmtDelta(res.price, 2)}`;
+            ? `Executed ${res.executedQty} ${state.activeSymbol}${exitTags ? ` (${exitTags})` : ''}`
+            : `Placed ${res.side} limit order @ ${fmtDelta(res.price, 2)}${exitTags ? ` (${exitTags})` : ''}`;
         showToast(fillMsg, 'success');
       }
+      if ($('order-tp-price')) $('order-tp-price').value = '';
+      if ($('order-sl-price')) $('order-sl-price').value = '';
       await Promise.all([loadOverview(), loadActiveAsset(), loadPortfolio(), loadEvents()]);
     } catch (err) {
       showToast(err.message, 'error');
@@ -2911,6 +3511,19 @@ function bindEvents() {
       showToast(`Provisioned ${created.account.displayName} (#${created.account.accountNumber}) with Δ100,000.00!`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  });
+
+  // Portfolio Pending Orders Cancel All
+  $('btn-port-cancel-all')?.addEventListener('click', async () => {
+    const btn = $('btn-port-cancel-all');
+    try {
+      btn.disabled = true;
+      await cancelAllUserOrders();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      renderPortfolioView();
     }
   });
 

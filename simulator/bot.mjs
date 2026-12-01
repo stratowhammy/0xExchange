@@ -34,6 +34,15 @@ function roundToStep(value, step) {
   return Number((Math.round(value / step) * step).toFixed(decimals));
 }
 
+function clampWithinFivePercent(value, referencePrice, step) {
+  const s = String(step || 1);
+  const decimals = s.includes('.') ? s.split('.')[1].length : 0;
+  if (!referencePrice || referencePrice <= 0) return roundToStep(value, step);
+  const minP = Math.max(step, Number((Math.ceil((referencePrice * 0.95) / step - 1e-9) * step).toFixed(decimals)));
+  const maxP = Math.max(minP, Number((Math.floor((referencePrice * 1.05) / step + 1e-9) * step).toFixed(decimals)));
+  return Math.min(maxP, Math.max(minP, roundToStep(value, step)));
+}
+
 async function seedIfEmpty(client, asset) {
   const depth = await client.getDepth(asset.binanceAlias, 20);
   if (depth.bids.length > 0 && depth.asks.length > 0) return false;
@@ -41,8 +50,8 @@ async function seedIfEmpty(client, asset) {
   for (let i = 1; i <= 10; i++) {
     const offset = i * 0.005;
     const qty = roundToStep(asset.baseOrderQty * (0.8 + i * 0.14), asset.qtyPrecision);
-    const bidPrice = roundToStep(asset.initialPrice * (1 - offset), asset.pricePrecision);
-    const askPrice = roundToStep(asset.initialPrice * (1 + offset), asset.pricePrecision);
+    const bidPrice = clampWithinFivePercent(asset.initialPrice * (1 - offset), asset.initialPrice, asset.pricePrecision);
+    const askPrice = clampWithinFivePercent(asset.initialPrice * (1 + offset), asset.initialPrice, asset.pricePrecision);
 
     await client.createOrder({
       symbol: asset.binanceAlias,
@@ -50,7 +59,7 @@ async function seedIfEmpty(client, asset) {
       type: 'LIMIT',
       quantity: qty,
       price: bidPrice,
-      enforceBand: false,
+      enforceBand: true,
       propagate: false
     });
     await client.createOrder({
@@ -59,7 +68,7 @@ async function seedIfEmpty(client, asset) {
       type: 'LIMIT',
       quantity: qty,
       price: askPrice,
-      enforceBand: false,
+      enforceBand: true,
       propagate: false
     });
   }
@@ -120,10 +129,11 @@ export async function tickAssetViaOpex(client, asset) {
   });
 
   const newPrice = chosenOrder.price;
-  const replacementPrice =
-    chosenSide === 'BUY'
-      ? roundToStep(newPrice * 0.95, asset.pricePrecision)
-      : roundToStep(newPrice * 1.05, asset.pricePrecision);
+  const replacementPrice = clampWithinFivePercent(
+    chosenSide === 'BUY' ? newPrice * 0.95 : newPrice * 1.05,
+    newPrice,
+    asset.pricePrecision
+  );
 
   const replRes = await client.createOrder({
     symbol: asset.binanceAlias,
@@ -131,7 +141,7 @@ export async function tickAssetViaOpex(client, asset) {
     type: 'LIMIT',
     quantity: asset.baseOrderQty,
     price: replacementPrice,
-    enforceBand: false,
+    enforceBand: true,
     propagate: false
   });
 

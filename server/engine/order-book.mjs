@@ -1,5 +1,28 @@
 import { formatStep, roundToStep } from './precision.mjs';
 
+function stepDecimals(step) {
+  const s = String(step || 1);
+  return s.includes('.') ? s.split('.')[1].length : 0;
+}
+
+export function ceilToStep(value, step = 0.01) {
+  const dec = stepDecimals(step);
+  return Number((Math.ceil(value / step - 1e-9) * step).toFixed(dec));
+}
+
+export function floorToStep(value, step = 0.01) {
+  const dec = stepDecimals(step);
+  return Number((Math.floor(value / step + 1e-9) * step).toFixed(dec));
+}
+
+export function clampWithinFivePercent(price, referencePrice, step = 0.01) {
+  if (!referencePrice || referencePrice <= 0) return roundToStep(price, step);
+  const minP = Math.max(step, ceilToStep(referencePrice * 0.95, step));
+  const maxP = Math.max(minP, floorToStep(referencePrice * 1.05, step));
+  const rounded = roundToStep(price, step);
+  return Math.min(maxP, Math.max(minP, rounded));
+}
+
 /**
  * Faithful JavaScript port of OPEX core's SimpleOrderBook.kt
  * (co.nilin.opex.matching.engine.core.engine.SimpleOrderBook)
@@ -64,8 +87,8 @@ export class SimpleOrderBook {
       const tierMultiplier = 0.8 + i * 0.14;
       const qty = Math.max(this.qtyPrecision, roundToStep(baseQty * tierMultiplier, this.qtyPrecision));
 
-      const bidPrice = roundToStep(initialPrice * (1 - pctOffset), this.pricePrecision);
-      const askPrice = roundToStep(initialPrice * (1 + pctOffset), this.pricePrecision);
+      const bidPrice = clampWithinFivePercent(initialPrice * (1 - pctOffset), initialPrice, this.pricePrecision);
+      const askPrice = clampWithinFivePercent(initialPrice * (1 + pctOffset), initialPrice, this.pricePrecision);
 
       if (bidPrice > 0) {
         this._insertRestingOrder({
@@ -150,9 +173,7 @@ export class SimpleOrderBook {
   isWithinFivePercentBand(price, referencePrice) {
     if (!referencePrice || referencePrice <= 0) return true;
     const pctDiff = Math.abs(price - referencePrice) / referencePrice;
-    // Allow tiny tick rounding tolerance (+ half a price step)
-    const tickTolerance = (this.pricePrecision * 0.51) / referencePrice;
-    return pctDiff <= 0.05 + tickTolerance;
+    return pctDiff <= 0.05 + 1e-6;
   }
 
   /**
@@ -166,7 +187,7 @@ export class SimpleOrderBook {
     price = null,
     quantity,
     referencePrice,
-    enforceBand = true,
+    enforceBand = false,
     timestamp = Date.now(),
     clientOrderId = null
   }) {

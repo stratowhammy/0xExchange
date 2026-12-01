@@ -104,6 +104,7 @@ export async function createServer({
     cbInterval = setInterval(() => {
       exchange.bonds.settleMaturedBonds();
       exchange.bonds.pushTelemetryToDeltaCb().catch(() => {});
+      exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false }).catch(() => {});
     }, 15000);
     if (typeof cbInterval.unref === 'function') cbInterval.unref();
   }

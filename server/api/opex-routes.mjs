@@ -162,8 +162,17 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
     if (method === 'POST' && pathname === '/api/v3/order') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = resolveEffectiveAccountId(req, params, exchange);
-      const enforceBand = params.enforceBand === 'false' || params.enforceBand === false ? false : true;
+      const enforceBand =
+        params.enforceBand === 'true' || params.enforceBand === true
+          ? true
+          : params.enforceBand === 'false' || params.enforceBand === false
+            ? false
+            : accountId === 'MARKET_MAKER';
       const propagate = params.propagate === 'false' || params.propagate === false ? false : true;
+      const rawTp = params.takeProfitPrice ?? params.limitSellPrice ?? null;
+      const rawSl = params.stopLossPrice ?? null;
+      const takeProfitPrice = rawTp !== null && rawTp !== undefined && rawTp !== '' ? Number(rawTp) : null;
+      const stopLossPrice = rawSl !== null && rawSl !== undefined && rawSl !== '' ? Number(rawSl) : null;
 
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
@@ -186,6 +195,8 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
               type: params.type || 'LIMIT',
               price: params.price !== undefined && params.price !== '' ? Number(params.price) : null,
               quantity: Number(params.quantity),
+              takeProfitPrice,
+              stopLossPrice,
               propagate,
               clientOrderId: params.newClientOrderId || params.clientOrderId || null
             }
@@ -206,6 +217,8 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
         type: params.type || 'LIMIT',
         price: params.price !== undefined && params.price !== '' ? Number(params.price) : null,
         quantity: Number(params.quantity),
+        takeProfitPrice,
+        stopLossPrice,
         enforceBand,
         propagate,
         clientOrderId: params.newClientOrderId || params.clientOrderId || null
@@ -225,6 +238,7 @@ export async function handleOpexRoute(req, res, urlObj, exchange) {
         timeInForce: result.order.timeInForce,
         type: result.order.type,
         side: result.order.side,
+        bracket: result.bracket || null,
         fills: result.trades.map((t) => ({
           price: formatStep(t.price, asset.pricePrecision),
           qty: formatStep(t.quantity, asset.qtyPrecision),

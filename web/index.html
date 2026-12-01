@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AIX — AI Securities &amp; Commodities Exchange</title>
   <link rel="icon" type="image/png" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=14" />
 </head>
 <body>
   <div id="toast-container" aria-live="polite"></div>
@@ -26,6 +26,18 @@
           <span id="landing-index-pill">0XAI Composite: Δ1,000.00 · 24 Markets Live</span>
         </div>
       </header>
+
+      <div class="landing-ticker-bar" aria-label="Live security prices">
+        <div class="landing-ticker-label">
+          <span class="session-dot"></span>
+          <span>LIVE TAPE</span>
+        </div>
+        <div class="landing-ticker-viewport" id="landing-ticker-viewport">
+          <div class="landing-ticker-track" id="landing-ticker-track">
+            <span class="small muted" style="padding:0 16px;">Loading live market quotes…</span>
+          </div>
+        </div>
+      </div>
 
       <div class="landing-grid">
         <div class="landing-hero">
@@ -347,7 +359,7 @@
               <div class="form-group" id="price-input-group">
                 <div class="label-row">
                   <label for="order-price">Limit Price (Δ)</label>
-                  <span class="small muted" id="band-bounds-hint">Price Collar: —</span>
+                  <span class="small muted" id="band-bounds-hint">Open Limit Pricing</span>
                 </div>
                 <input type="number" id="order-price" step="any" required />
                 <div class="quick-pcts">
@@ -365,6 +377,23 @@
                   <span class="small muted">Avail: <strong id="ticket-available">—</strong></span>
                 </div>
                 <input type="number" id="order-qty" step="any" min="0.001" required />
+              </div>
+
+              <div class="form-group bracket-box" id="bracket-inputs-group">
+                <div class="label-row">
+                  <label id="bracket-box-title">Exit Targets (Optional OCO)</label>
+                  <span class="small muted" id="bracket-box-hint">Same transaction</span>
+                </div>
+                <div class="bracket-grid" id="bracket-grid">
+                  <div class="bracket-field" id="order-tp-wrap">
+                    <label for="order-tp-price" id="order-tp-label" class="small muted">Limit Sell (Δ)</label>
+                    <input type="number" id="order-tp-price" step="any" min="0.01" placeholder="Take Profit" />
+                  </div>
+                  <div class="bracket-field" id="order-sl-wrap">
+                    <label for="order-sl-price" id="order-sl-label" class="small muted">Stop-Loss (Δ)</label>
+                    <input type="number" id="order-sl-price" step="any" min="0.01" placeholder="Stop Loss" />
+                  </div>
+                </div>
               </div>
 
               <div class="ticket-summary">
@@ -453,6 +482,60 @@
           <span class="badge" id="etf-cash-avail">Cash: Δ—</span>
         </div>
       </div>
+
+      <!-- Interactive Candlestick & Technical Chart for Selected ETF / Index -->
+      <div class="panel etf-chart-panel" id="etf-chart-panel">
+        <div class="etf-selector-pills" id="etf-selector-pills"></div>
+        <div class="panel-header chart-header-bar">
+          <div class="chart-title">
+            <strong id="etf-chart-symbol" style="font-size:15px;">0XAI</strong>
+            <span class="muted small" id="etf-chart-name">AIX Composite Market ETF</span>
+            <strong class="mono" id="etf-chart-nav">Δ—</strong>
+            <span class="mono small" id="etf-chart-change">—</span>
+            <span class="muted small" id="etf-chart-highlow">H/L: —</span>
+            <span class="badge up" id="etf-chart-vault">100% Vaulted</span>
+          </div>
+          <div class="chart-controls-row">
+            <div class="sma-toggles etf-sma-toggles" aria-label="ETF Moving Average and Bollinger Band Overlays">
+              <span class="sma-bb-group">
+                <button type="button" class="sma-chip active" data-etf-sma="20"><span class="sma-dot" style="background:#38bdf8"></span>SMA20</button>
+                <button type="button" class="bb-chip" data-etf-bb="20" title="Toggle Bollinger Bands (20, 2σ)">BB</button>
+              </span>
+              <span class="sma-bb-group">
+                <button type="button" class="sma-chip" data-etf-sma="50"><span class="sma-dot" style="background:#f59e0b"></span>SMA50</button>
+                <button type="button" class="bb-chip" data-etf-bb="50" title="Toggle Bollinger Bands (50, 2σ)">BB</button>
+              </span>
+              <span class="sma-bb-group">
+                <button type="button" class="sma-chip" data-etf-sma="100"><span class="sma-dot" style="background:#c084fc"></span>SMA100</button>
+                <button type="button" class="bb-chip" data-etf-bb="100" title="Toggle Bollinger Bands (100, 2σ)">BB</button>
+              </span>
+              <span class="sma-bb-group">
+                <button type="button" class="sma-chip" data-etf-sma="200"><span class="sma-dot" style="background:#f472b6"></span>SMA200</button>
+                <button type="button" class="bb-chip" data-etf-bb="200" title="Toggle Bollinger Bands (200, 2σ)">BB</button>
+              </span>
+            </div>
+            <div class="chart-ranges etf-chart-ranges" aria-label="ETF Zoom Range">
+              <button type="button" class="btn-chip" data-etf-range="30">30</button>
+              <button type="button" class="btn-chip" data-etf-range="60">60</button>
+              <button type="button" class="btn-chip" data-etf-range="150">150</button>
+              <button type="button" class="btn-chip active" data-etf-range="ALL">ALL</button>
+              <button type="button" class="btn-mini" id="btn-etf-zoom-in" title="Zoom in">+</button>
+              <button type="button" class="btn-mini" id="btn-etf-zoom-out" title="Zoom out">−</button>
+              <button type="button" class="btn-mini" id="btn-etf-zoom-fit" title="Fit all candles">Fit</button>
+            </div>
+            <div class="chart-intervals etf-chart-intervals" aria-label="ETF Candle Interval">
+              <button type="button" class="btn-chip active" data-etf-interval="15m">15m</button>
+              <button type="button" class="btn-chip" data-etf-interval="1m">1m</button>
+              <button type="button" class="btn-mini" id="btn-etf-export-csv" title="Download ETF pricing history (.csv)">Export CSV</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-legend-bar" id="etf-chart-legend-bar"></div>
+        <div class="chart-wrap etf-chart-wrap">
+          <div id="etf-tv-chart-container"></div>
+        </div>
+      </div>
+
       <div class="etfs-grid" id="etfs-grid"></div>
     </section>
 
@@ -508,6 +591,17 @@
             <div id="leaderboard-table"></div>
           </div>
         </div>
+      </div>
+
+      <div class="panel" id="port-pending-orders-panel" style="margin-top:14px;">
+        <div class="panel-header">
+          <div>
+            <h3 style="margin:0;">Pending Orders (<span id="port-pending-count">0</span>)</h3>
+            <span class="small muted">All open limit orders, active stop-losses, and queued orders with live % divergence vs current price</span>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-port-cancel-all" disabled>Cancel All Orders</button>
+        </div>
+        <div id="port-pending-orders-body" style="padding:12px;"></div>
       </div>
     </section>
 
@@ -854,6 +948,6 @@
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=14" type="module"></script>
+  <script src="/app.js?v=19" type="module"></script>
 </body>
 </html>

@@ -389,6 +389,44 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       });
     }
 
+    if (method === 'GET' && pathname.startsWith('/api/sim/etfs/') && pathname.endsWith('/chart')) {
+      const symbol = decodeURIComponent(pathname.slice('/api/sim/etfs/'.length, -'/chart'.length));
+      const accountId = resolveEffectiveAccountId(req, {}, exchange);
+      return sendJson(res, 200, exchange.etfs.getEtfChartData(symbol, accountId));
+    }
+
+    if (method === 'GET' && pathname.startsWith('/api/sim/etfs/') && pathname.endsWith('/csv')) {
+      const symbol = decodeURIComponent(pathname.slice('/api/sim/etfs/'.length, -'/csv'.length)).toUpperCase();
+      const validInterval = urlObj.searchParams.get('interval') === '1m' ? '1m' : '15m';
+      const candles = exchange.etfs.getEtfCandles(symbol, validInterval, null);
+      const sma20 = computeSmaSeries(candles, 20);
+      const sma50 = computeSmaSeries(candles, 50);
+      const sma100 = computeSmaSeries(candles, 100);
+      const sma200 = computeSmaSeries(candles, 200);
+
+      const lines = ['Timestamp,Date_UTC,Symbol,Interval,Open,High,Low,Close,Volume,SMA20,SMA50,SMA100,SMA200'];
+      for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        const fmtSma = (arr) => (arr[i] !== null ? formatStep(arr[i], 0.01) : '');
+        lines.push([
+          c.openTime,
+          formatUtcForSheets(c.openTime),
+          symbol,
+          validInterval,
+          formatStep(c.open, 0.01),
+          formatStep(c.high, 0.01),
+          formatStep(c.low, 0.01),
+          formatStep(c.close, 0.01),
+          formatStep(c.volume, 0.01),
+          fmtSma(sma20),
+          fmtSma(sma50),
+          fmtSma(sma100),
+          fmtSma(sma200)
+        ].join(','));
+      }
+      return sendCsv(res, `${symbol}_${validInterval}_prices.csv`, lines.join('\n') + '\n');
+    }
+
     if (method === 'POST' && pathname === '/api/sim/etfs/buy') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = resolveEffectiveAccountId(req, params, exchange);
@@ -657,6 +695,10 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/margin/open') {
       const params = await parseRequestParams(req, urlObj);
       const accountId = resolveEffectiveAccountId(req, params, exchange);
+      const rawTp = params.takeProfitPrice ?? params.limitSellPrice ?? null;
+      const rawSl = params.stopLossPrice ?? null;
+      const takeProfitPrice = rawTp !== null && rawTp !== undefined && rawTp !== '' ? Number(rawTp) : null;
+      const stopLossPrice = rawSl !== null && rawSl !== undefined && rawSl !== '' ? Number(rawSl) : null;
       if (exchange.marketHours) {
         const gate = exchange.marketHours.checkOrderGate();
         if (gate.action === 'REJECT_CUTOFF') {
@@ -670,7 +712,9 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
             payload: {
               side: params.side,
               leverage: Number(params.leverage),
-              quantity: Number(params.quantity)
+              quantity: Number(params.quantity),
+              takeProfitPrice,
+              stopLossPrice
             }
           });
           return sendJson(res, 202, queuedRes);
@@ -681,9 +725,56 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         symbol: params.symbol,
         side: params.side,
         leverage: Number(params.leverage),
-        quantity: Number(params.quantity)
+        quantity: Number(params.quantity),
+        takeProfitPrice,
+        stopLossPrice
       });
       return sendJson(res, 201, { ok: true, ...result });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/margin/update-stops') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
+      const rawTp = params.takeProfitPrice ?? params.limitSellPrice ?? null;
+      const rawSl = params.stopLossPrice ?? null;
+      const takeProfitPrice = rawTp !== null && rawTp !== undefined && rawTp !== '' ? Number(rawTp) : null;
+      const stopLossPrice = rawSl !== null && rawSl !== undefined && rawSl !== '' ? Number(rawSl) : null;
+      return sendJson(
+        res,
+        200,
+        exchange.margin.updatePositionStops({
+          accountId,
+          positionId: params.positionId,
+          takeProfitPrice,
+          stopLossPrice
+        })
+      );
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/brackets/cancel') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
+      return sendJson(
+        res,
+        200,
+        exchange.cancelSpotBracket({
+          accountId,
+          bracketId: params.bracketId
+        })
+      );
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/orders/cancel-all') {
+      const params = await parseRequestParams(req, urlObj);
+      const accountId = resolveEffectiveAccountId(req, params, exchange);
+      return sendJson(
+        res,
+        200,
+        exchange.cancelAllOrders({
+          accountId,
+          symbol: params.symbol || null
+        })
+      );
     }
 
     if (method === 'POST' && pathname === '/api/sim/margin/close') {

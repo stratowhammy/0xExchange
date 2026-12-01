@@ -22,6 +22,21 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/webhook') {
       const params = await parseRequestParams(req, urlObj);
+      if (params.actionType === 'startup' || params.actionType === 'sync') {
+        const local = exchange.bonds.getPolicyState();
+        const remoteTs = Number(params.policyUpdatedAt ?? params.updatedAt ?? 0);
+        if (local.source !== 'default_seed' && Number(local.updatedAt || 0) > remoteTs + 500) {
+          exchange.bonds.pushPolicyToDeltaCb(local).catch(() => {});
+          return sendJson(res, 200, {
+            ok: true,
+            preservedLocal: true,
+            policyRate: local.policyRate,
+            rateDeltaBps: 0,
+            offerings: local.offerings,
+            marketReactions: []
+          });
+        }
+      }
       const result = exchange.bonds.applyCentralBankUpdate(params, {
         propagateToMarkets: params.propagateToMarkets !== false
       });
@@ -125,6 +140,12 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
       }
       const resStep = exchange.bonds.runAutopilotStep({
         propagateToMarkets: params.propagateToMarkets !== false
+      });
+      await exchange.bonds.pushPolicyToDeltaCb(resStep.policy, {
+        rateDeltaBps: resStep.rateDeltaBps,
+        statement: resStep.autopilot?.lastActionSummary,
+        botMode: resStep.autopilot?.mode,
+        qtQeLabel: resStep.autopilot?.qtQeStance
       });
       return sendJson(res, 200, { ok: true, ...resStep });
     }

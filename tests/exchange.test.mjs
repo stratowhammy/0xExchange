@@ -2,6 +2,7 @@ import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -82,18 +83,32 @@ describe('0xNet AI Securities Exchange Simulator', () => {
     }
   });
 
-  it('3. Real-time crossing execution, balance settlement, and +/-5% band enforcement', () => {
+  it('3. Real-time crossing execution, balance settlement, and open user limits vs +/-5% automated orders', () => {
     const exchange = new ExchangeEngine({ dbPath: ':memory:' });
     try {
       const before = exchange.getAssetDossier('VRTX');
       const bestAsk = before.orderBook.asks[0];
       const bestBid = before.orderBook.bids[0];
 
-      // Non-crossing order outside +/-5% band must be rejected
+      // Non-crossing user limit order outside +/-5% band (-20%) IS allowed to rest OPEN
+      const wideBuyPrice = roundToStep(before.market.currentPrice * 0.80, 0.01);
+      const wideBuy = exchange.submitOrder({
+        accountId: 'alice',
+        symbol: 'VRTX',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: wideBuyPrice,
+        quantity: 1,
+        propagate: false
+      });
+      assert.equal(wideBuy.order.status, 'OPEN');
+      assert.equal(wideBuy.order.price, wideBuyPrice);
+
+      // Non-crossing automated MARKET_MAKER order outside +/-5% band MUST be rejected
       assert.throws(
         () =>
           exchange.submitOrder({
-            accountId: 'alice',
+            accountId: 'MARKET_MAKER',
             symbol: 'VRTX',
             side: 'BUY',
             type: 'LIMIT',
@@ -117,6 +132,36 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       assert.equal(buyRes.trades.length, 1);
       assert.equal(buyRes.order.status, 'FILLED');
       assert.equal(buyRes.priceAfter, bestAsk.price);
+
+      // Non-crossing user SELL limit order outside +/-5% band (+25%) IS allowed to rest OPEN
+      const wideSellPrice = roundToStep(before.market.currentPrice * 1.25, 0.01);
+      const wideSell = exchange.submitOrder({
+        accountId: 'alice',
+        symbol: 'VRTX',
+        side: 'SELL',
+        type: 'LIMIT',
+        price: wideSellPrice,
+        quantity: 1,
+        propagate: false
+      });
+      assert.equal(wideSell.order.status, 'OPEN');
+      assert.equal(wideSell.order.price, wideSellPrice);
+
+      // Liquidity maintenance and scheduled tick keep automated orders within +/-5% and preserve out-of-band user limits
+      exchange._ensureBookLiquidity('VRTX');
+      const bookAfter = exchange.getAssetDossier('VRTX');
+      for (const ord of [...bookAfter.orderBook.bids, ...bookAfter.orderBook.asks]) {
+        if (ord.ownerId === 'MARKET_MAKER') {
+          const pctDiff = Math.abs(ord.price - bookAfter.market.currentPrice) / bookAfter.market.currentPrice;
+          assert.ok(pctDiff <= 0.05 + 1e-6, `Automated order ${ord.orderId} drifted outside 5%: ${pctDiff}`);
+        }
+      }
+      assert.ok(bookAfter.orderBook.bids.some((o) => o.orderId === wideBuy.order.orderId));
+      assert.ok(bookAfter.orderBook.asks.some((o) => o.orderId === wideSell.order.orderId));
+
+      // Cancel wide orders so balance assertions reflect filled trades cleanly
+      exchange.cancelOrder({ accountId: 'alice', symbol: 'VRTX', orderId: wideBuy.order.orderId });
+      exchange.cancelOrder({ accountId: 'alice', symbol: 'VRTX', orderId: wideSell.order.orderId });
 
       const alicePort = exchange.getPortfolio('alice');
       const vrtxHolding = alicePort.holdings.find((h) => h.symbol === 'VRTX');
@@ -1040,6 +1085,351 @@ describe('0xNet AI Securities Exchange Simulator', () => {
         assert.ok(bullState.flexible_cpi > bearState.flexible_cpi, 'Stronger 0XAI composite must add demand-pull CPI pressure');
         assert.ok(bearState.bank_lending_rate > bullState.bank_lending_rate, 'Drawdown in 0XAI must widen bank lending spreads');
       }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('19. Stop-loss on limit orders and single-transaction TP/SL brackets across Spot, Margin, and Short', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const ex = app.exchange;
+      const bestAsk = ex.books.get('VRTX').bestAsk().price;
+      const tpHigh = roundToStep(bestAsk * 1.20, 0.01);
+      const slLow = roundToStep(bestAsk * 0.90, 0.01);
+
+      // A. Crossing BUY + simultaneous Limit Sell (TP) + Stop-Loss in one OPEX API call
+      const buyBracketRes = await (
+        await fetch(`${app.url}/api/v3/order`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({
+            symbol: 'VRTX',
+            side: 'BUY',
+            type: 'LIMIT',
+            price: bestAsk,
+            quantity: 2,
+            takeProfitPrice: tpHigh,
+            stopLossPrice: slLow,
+            propagate: false
+          })
+        })
+      ).json();
+      assert.equal(buyBracketRes.status, 'FILLED');
+      assert.ok(buyBracketRes.bracket && buyBracketRes.bracket.status === 'ACTIVE');
+      assert.ok(buyBracketRes.bracket.tpOrderId, 'Take-profit SELL LIMIT order must be auto-created');
+
+      const aliceOpen1 = ex.getPortfolio('alice').openOrders;
+      assert.ok(aliceOpen1.some((o) => o.orderId === buyBracketRes.bracket.tpOrderId && o.side === 'SELL' && o.stopLossPrice === slLow));
+
+      // Drop VRTX below slLow via Market Maker trade -> auto-cancels TP limit sell and triggers SL market exit
+      ex._ensureBookLiquidity('VRTX');
+      ex.submitOrder({ accountId: 'MARKET_MAKER', symbol: 'VRTX', side: 'SELL', type: 'LIMIT', price: slLow, quantity: 0.1, enforceBand: false, propagate: false });
+      ex.marketStates.get('VRTX').currentPrice = slLow;
+      ex.checkStopLosses('VRTX');
+
+      const updatedB1 = ex.store.getSpotBracket(buyBracketRes.bracket.bracketId);
+      assert.equal(updatedB1.status, 'TRIGGERED_SL');
+      assert.equal(ex.books.get('VRTX').ordersById.get(buyBracketRes.bracket.tpOrderId)?.status, 'CANCELLED');
+
+      // B. Resting BUY LIMIT with TP + SL on OMNI activates on later fill and disarms SL when TP fills
+      const oBook = ex.books.get('OMNI');
+      const oBestBid = oBook.bestBid().price;
+      const oBestAsk = oBook.bestAsk().price;
+      // Place Bob's resting BUY strictly inside the spread above oBestBid and below oBestAsk
+      const restBuyPrice = roundToStep((oBestBid + oBestAsk) / 2, 0.01);
+      const restTpPrice = roundToStep(restBuyPrice * 1.15, 0.01);
+      const restSlPrice = roundToStep(restBuyPrice * 0.85, 0.01);
+      const pendingBuy = ex.submitOrder({
+        accountId: 'bob',
+        symbol: 'OMNI',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: restBuyPrice,
+        quantity: 2,
+        takeProfitPrice: restTpPrice,
+        stopLossPrice: restSlPrice,
+        propagate: false
+      });
+      assert.equal(pendingBuy.order.status, 'OPEN');
+      assert.equal(pendingBuy.bracket.status, 'PENDING_ENTRY');
+
+      // Counterparty sells into Bob's top resting BUY LIMIT -> activates Bob's TP SELL LIMIT + ACTIVE SL
+      ex.submitOrder({
+        accountId: 'MARKET_MAKER',
+        symbol: 'OMNI',
+        side: 'SELL',
+        type: 'LIMIT',
+        price: restBuyPrice,
+        quantity: 2,
+        enforceBand: false,
+        propagate: false
+      });
+      assert.equal(ex.store.getSpotBracket(pendingBuy.bracket.bracketId).status, 'ACTIVATED');
+      const bobBrackets = ex.store.getSpotBracketsByOwner('bob', false);
+      assert.equal(bobBrackets.length, 1);
+      assert.equal(bobBrackets[0].status, 'ACTIVE');
+      assert.ok(bobBrackets[0].tpOrderId);
+
+      // Counterparty buys through asks up to Bob's TP SELL LIMIT -> bracket becomes FILLED_TP and disarms SL
+      const asksToTp = oBook.asks
+        .filter((a) => a.price <= restTpPrice)
+        .reduce((sum, a) => sum + a.remaining, 0);
+      ex.submitOrder({
+        accountId: 'MARKET_MAKER',
+        symbol: 'OMNI',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: restTpPrice,
+        quantity: roundToStep(asksToTp + 1, 0.01),
+        enforceBand: false,
+        propagate: false
+      });
+      assert.equal(ex.store.getSpotBracket(bobBrackets[0].bracketId).status, 'FILLED_TP');
+
+      // C. Standalone Spot SELL LIMIT with attached Stop-Loss
+      const curSmrn = ex.marketStates.get('SMRN').currentPrice;
+      ex.submitOrder({
+        accountId: 'charlie',
+        symbol: 'SMRN',
+        side: 'BUY',
+        type: 'MARKET',
+        quantity: 3,
+        propagate: false
+      });
+      const smrnNow = ex.marketStates.get('SMRN').currentPrice;
+      const smrnTp = roundToStep(smrnNow * 1.18, 0.01);
+      const smrnSl = roundToStep(smrnNow * 0.88, 0.01);
+      const sellLimitWithSl = ex.submitOrder({
+        accountId: 'charlie',
+        symbol: 'SMRN',
+        side: 'SELL',
+        type: 'LIMIT',
+        price: smrnTp,
+        quantity: 3,
+        stopLossPrice: smrnSl,
+        propagate: false
+      });
+      assert.equal(sellLimitWithSl.order.status, 'OPEN');
+      assert.equal(sellLimitWithSl.bracket.status, 'ACTIVE');
+      assert.equal(sellLimitWithSl.bracket.stopLossPrice, smrnSl);
+
+      ex.marketStates.get('SMRN').currentPrice = smrnSl;
+      ex.checkStopLosses('SMRN');
+      assert.equal(ex.store.getSpotBracket(sellLimitWithSl.bracket.bracketId).status, 'TRIGGERED_SL');
+
+      // D. Margin LONG (3x) opened with simultaneous TP + SL via REST API
+      const astrBefore = ex.marketStates.get('ASTR').currentPrice;
+      const longOpenRes = await (
+        await fetch(`${app.url}/api/sim/margin/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'diana' },
+          body: JSON.stringify({
+            symbol: 'ASTR',
+            side: 'LONG',
+            leverage: 3,
+            quantity: 5,
+            takeProfitPrice: roundToStep(astrBefore * 1.15, 0.01),
+            stopLossPrice: roundToStep(astrBefore * 0.90, 0.01)
+          })
+        })
+      ).json();
+      assert.equal(longOpenRes.ok, true);
+      assert.equal(longOpenRes.position.stopLossPrice, roundToStep(astrBefore * 0.90, 0.01));
+
+      // Trigger Margin LONG Take-Profit
+      ex.marketStates.get('ASTR').currentPrice = roundToStep(astrBefore * 1.16, 0.01);
+      ex.margin.checkLiquidations('ASTR');
+      assert.equal(ex.store.getMarginPosition(longOpenRes.position.positionId).status, 'CLOSED_TP');
+
+      // E. Short SELL (2x) opened with simultaneous TP (cover below) + SL (above)
+      const cmpBefore = ex.marketStates.get('CMP').currentPrice;
+      const shortOpenRes = await (
+        await fetch(`${app.url}/api/sim/margin/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'evan' },
+          body: JSON.stringify({
+            symbol: 'CMP',
+            side: 'SHORT',
+            leverage: 2,
+            quantity: 10,
+            takeProfitPrice: roundToStep(cmpBefore * 0.85, 0.01),
+            stopLossPrice: roundToStep(cmpBefore * 1.12, 0.01)
+          })
+        })
+      ).json();
+      assert.equal(shortOpenRes.ok, true);
+      assert.equal(shortOpenRes.position.takeProfitPrice, roundToStep(cmpBefore * 0.85, 0.01));
+      assert.equal(shortOpenRes.position.stopLossPrice, roundToStep(cmpBefore * 1.12, 0.01));
+
+      // Trigger Short Stop-Loss
+      ex.marketStates.get('CMP').currentPrice = roundToStep(cmpBefore * 1.13, 0.01);
+      ex.margin.checkLiquidations('CMP');
+      assert.equal(ex.store.getMarginPosition(shortOpenRes.position.positionId).status, 'CLOSED_SL');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('20. Pending orders divergence %, cancel-all isolation, and Central Bank Autopilot <-> DeltaCB rate sync', async () => {
+    // Spin up lightweight mock DeltaCB server starting at 4.50%
+    let mockCbRate = 4.5;
+    let mockCbUpdatedAt = Date.now() - 60_000;
+    const mockCb = http.createServer(async (req, res) => {
+      if (req.method === 'GET' && req.url === '/api/v1/policy/current') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ policyRate: mockCbRate, updatedAt: mockCbUpdatedAt }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/api/v1/integrations/oxnet/policy-sync') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const parsed = JSON.parse(body || '{}');
+        mockCbRate = Number(parsed.policyRate);
+        mockCbUpdatedAt = Number(parsed.updatedAt || Date.now());
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, policy: { policyRate: mockCbRate, updatedAt: mockCbUpdatedAt } }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise((resolve) => mockCb.listen(0, '127.0.0.1', resolve));
+    const mockCbUrl = `http://127.0.0.1:${mockCb.address().port}`;
+
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false,
+      deltaCbUrl: mockCbUrl
+    });
+    try {
+      const ex = app.exchange;
+      const vrtxPrice = ex.marketStates.get('VRTX').currentPrice;
+      const buyLimit = roundToStep(vrtxPrice * 0.80, 0.01);
+
+      // Buy 2 VRTX first so Alice can place an out-of-band SELL LIMIT +25%, plus keep a BUY LIMIT -20%
+      ex.submitOrder({ accountId: 'alice', symbol: 'VRTX', side: 'BUY', type: 'MARKET', quantity: 2, propagate: false });
+      const vrtxNow = ex.marketStates.get('VRTX').currentPrice;
+      const sellLimit = roundToStep(vrtxNow * 1.25, 0.01);
+      ex.submitOrder({ accountId: 'alice', symbol: 'VRTX', side: 'BUY', type: 'LIMIT', price: buyLimit, quantity: 1, propagate: false });
+      ex.submitOrder({ accountId: 'alice', symbol: 'VRTX', side: 'SELL', type: 'LIMIT', price: sellLimit, quantity: 1, propagate: false });
+      // Bob's open order must NOT be cancelled when Alice hits Cancel All
+      const bobOrder = ex.submitOrder({
+        accountId: 'bob',
+        symbol: 'OMNI',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: roundToStep(ex.marketStates.get('OMNI').currentPrice * 0.85, 0.01),
+        quantity: 1,
+        propagate: false
+      });
+
+      const alicePort = await (
+        await fetch(`${app.url}/api/sim/accounts/alice/portfolio`, { headers: { 'X-Account-Id': 'alice' } })
+      ).json();
+      assert.equal(alicePort.openOrders.length, 2);
+      const buyRow = alicePort.openOrders.find((o) => o.side === 'BUY');
+      const sellRow = alicePort.openOrders.find((o) => o.side === 'SELL');
+      assert.ok(buyRow.currentPrice > 0);
+      assert.ok(buyRow.divergencePct < -15, `Expected negative divergence for -20% buy limit, got ${buyRow.divergencePct}`);
+      assert.ok(Math.abs(sellRow.divergencePct - 25) < 1.5, `Expected ~+25% divergence, got ${sellRow.divergencePct}`);
+
+      // Cancel All Orders for Alice
+      const cancelAllRes = await (
+        await fetch(`${app.url}/api/sim/orders/cancel-all`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Account-Id': 'alice' },
+          body: JSON.stringify({})
+        })
+      ).json();
+      assert.equal(cancelAllRes.ok, true);
+      assert.equal(cancelAllRes.cancelledOrdersCount, 2);
+      assert.equal(cancelAllRes.portfolio.openOrders.length, 0);
+      assert.equal(ex.getPortfolio('bob').openOrders.length, 1);
+      assert.equal(ex.getPortfolio('bob').openOrders[0].orderId, bobOrder.order.orderId);
+
+      // Verify Central Bank Autopilot rate hike syncs to DeltaCB and refresh=1 does NOT revert to 4.5%
+      ex.bonds.setAutopilotConfig({ enabled: true, mode: 'HAWKISH' });
+      // Push rate up well above 4.5% (e.g., to 11.00% via Hawkish steps)
+      for (let i = 0; i < 10; i++) {
+        await (
+          await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ propagateToMarkets: false })
+          })
+        ).json();
+      }
+      const afterHike = ex.bonds.getPolicyState().policyRate;
+      assert.ok(afterHike >= 6.0, `Expected Hawkish autopilot hike well above 4.5%, got ${afterHike}%`);
+      assert.equal(mockCbRate, afterHike, 'DeltaCB must receive autopilot rate immediately');
+
+      // Even if remote DeltaCB briefly had a stale 4.5% older timestamp, refresh=1 MUST NOT revert to 4.5%
+      mockCbRate = 4.5;
+      mockCbUpdatedAt = Date.now() - 120_000;
+      const refreshRes = await (await fetch(`${app.url}/api/sim/central-bank/state?refresh=1`)).json();
+      assert.equal(refreshRes.policyRate, afterHike, 'refresh=1 must preserve newer local autopilot rate');
+      assert.equal(mockCbRate, afterHike, 'refresh=1 must push newer local autopilot rate to DeltaCB');
+    } finally {
+      await app.close();
+      await new Promise((resolve) => mockCb.close(resolve));
+    }
+  });
+
+  it('21. Moderate autopilot stays in balanced corridor (2%-6.25%) & normalizes from 14%, plus interactive ETF/index candlestick charts', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const ex = app.exchange;
+      // 1. Simulate 100 Moderate autopilot steps from default 4.25% -> must stay within balanced [2.0%, 6.25%] corridor
+      ex.bonds.setAutopilotConfig({ enabled: true, mode: 'MODERATE' });
+      for (let i = 0; i < 100; i++) {
+        const res = ex.bonds.runAutopilotStep({ propagateToMarkets: false });
+        assert.ok(res.policy.policyRate <= 6.25, `Moderate must never hike into hawkish territory (step ${i}: ${res.policy.policyRate}%)`);
+        assert.ok(res.policy.policyRate >= 2.0, `Moderate must stay >= 2.0% (step ${i}: ${res.policy.policyRate}%)`);
+      }
+
+      // 2. Seed an over-tightened 14% / 11.5% unemp state -> Moderate must actively cut & normalize back into <= 6.25%
+      ex.bonds.applyCentralBankUpdate(
+        { policyRate: 14.0, inflationCpi: 2.13, gdpGrowth: 7.5, unemploymentRate: 11.5, statement: 'Over-tightened stress' },
+        { propagateToMarkets: false }
+      );
+      for (let i = 0; i < 60; i++) {
+        ex.bonds.runAutopilotStep({ propagateToMarkets: false });
+      }
+      const normalized = ex.bonds.getPolicyState();
+      assert.ok(normalized.policyRate <= 6.25 && normalized.policyRate >= 2.0, `Moderate failed to normalize from 14%: ${normalized.policyRate}%`);
+      assert.ok(normalized.unemploymentRate < 8.0, `Expected unemployment normalization, got ${normalized.unemploymentRate}%`);
+
+      // 3. Verify candlestick + volume chart data & CSV export for all 6 ETFs (0XAI composite + 5 cluster ETFs)
+      const symbols = ['0XAI', 'SIHW', 'GRDP', 'CLDM', 'APAI', 'AGTX'];
+      for (const sym of symbols) {
+        const chartRes = await (await fetch(`${app.url}/api/sim/etfs/${sym}/chart`)).json();
+        assert.equal(chartRes.etf.symbol, sym);
+        assert.ok(Array.isArray(chartRes.candles15m) && chartRes.candles15m.length >= 500, `${sym} expected >= 500 15m candles`);
+        assert.ok(Array.isArray(chartRes.candles1m) && chartRes.candles1m.length > 0, `${sym} expected 1m candles`);
+        const lastBar = chartRes.candles15m[chartRes.candles15m.length - 1];
+        assert.equal(lastBar.close, chartRes.etf.nav, `${sym} last candle close must equal live NAV`);
+        assert.ok(lastBar.low <= lastBar.open && lastBar.low <= lastBar.close, `${sym} low invariant`);
+        assert.ok(lastBar.high >= lastBar.open && lastBar.high >= lastBar.close, `${sym} high invariant`);
+      }
+
+      const csvRes = await fetch(`${app.url}/api/sim/etfs/0XAI/csv?interval=15m`);
+      assert.equal(csvRes.status, 200);
+      const csvText = await csvRes.text();
+      assert.ok(csvText.startsWith('Timestamp,Date_UTC,Symbol,Interval,Open,High,Low,Close,Volume,SMA20'));
+      assert.ok(csvText.includes(',0XAI,15m,'));
     } finally {
       await app.close();
     }

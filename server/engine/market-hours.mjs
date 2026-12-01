@@ -282,6 +282,8 @@ export class MarketHoursManager {
         type: p.type || 'LIMIT',
         price: p.price !== undefined && p.price !== null ? Number(p.price) : null,
         quantity: Number(p.quantity),
+        takeProfitPrice: p.takeProfitPrice ?? null,
+        stopLossPrice: p.stopLossPrice ?? null,
         enforceBand: false, // Queued after-hours orders execute cleanly even if earlier FIFO orders shifted mid
         propagate: p.propagate !== false,
         clientOrderId: p.clientOrderId || `BACKORDER-${item.queueId}`,
@@ -301,6 +303,8 @@ export class MarketHoursManager {
         side: p.side,
         leverage: Number(p.leverage),
         quantity: Number(p.quantity),
+        takeProfitPrice: p.takeProfitPrice ?? null,
+        stopLossPrice: p.stopLossPrice ?? null,
         timestamp: nowMs
       });
       return {

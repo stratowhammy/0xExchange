@@ -396,4 +396,102 @@ export class EtfManager {
       portfolio
     };
   }
+
+  getEtfCandles(symbol, interval = '15m', limit = null) {
+    const clean = String(symbol || '').trim().toUpperCase();
+    const def = this.bySymbol.get(clean);
+    if (!def) throw new Error(`Unknown ETF symbol: ${symbol}`);
+    const validInterval = interval === '1m' ? '1m' : '15m';
+
+    const seriesMaps = [];
+    const tsSet = new Set();
+    const lastClose = new Map();
+
+    for (const c of def.constituents) {
+      const rows = this.store.getCandles(c.symbol, validInterval, null);
+      const map = new Map();
+      for (const bar of rows) {
+        map.set(bar.openTime, bar);
+        tsSet.add(bar.openTime);
+      }
+      const asset = this.exchange.assets.get(c.symbol);
+      lastClose.set(c.symbol, rows.length > 0 ? Number(rows[0].open) : Number(asset?.initialPrice || 0));
+      seriesMaps.push({ symbol: c.symbol, unitsPerShare: c.unitsPerShare, map });
+    }
+
+    let times = Array.from(tsSet).sort((a, b) => a - b);
+    if (limit !== null && limit !== undefined && Number.isFinite(Number(limit)) && Number(limit) > 0) {
+      times = times.slice(-Number(limit));
+    }
+
+    const candles = [];
+    for (const t of times) {
+      let open = 0;
+      let high = 0;
+      let low = 0;
+      let close = 0;
+      let volume = 0;
+
+      for (const s of seriesMaps) {
+        const bar = s.map.get(t);
+        const fallback = lastClose.get(s.symbol) || 0;
+        const bOpen = bar ? Number(bar.open) : fallback;
+        const bHigh = bar ? Number(bar.high) : fallback;
+        const bLow = bar ? Number(bar.low) : fallback;
+        const bClose = bar ? Number(bar.close) : fallback;
+        const bVol = bar ? Number(bar.volume || 0) : 0;
+
+        open += s.unitsPerShare * bOpen;
+        high += s.unitsPerShare * bHigh;
+        low += s.unitsPerShare * bLow;
+        close += s.unitsPerShare * bClose;
+        volume += s.unitsPerShare * bVol;
+
+        if (bar) {
+          lastClose.set(s.symbol, bClose);
+        }
+      }
+
+      const rOpen = roundToStep(open, 0.01);
+      const rClose = roundToStep(close, 0.01);
+      const rHigh = Math.max(roundToStep(high, 0.01), rOpen, rClose);
+      const rLow = Math.min(roundToStep(low, 0.01), rOpen, rClose);
+
+      candles.push({
+        symbol: clean,
+        interval: validInterval,
+        openTime: t,
+        open: rOpen,
+        high: rHigh,
+        low: rLow,
+        close: rClose,
+        volume: roundToStep(volume, 0.01)
+      });
+    }
+
+    // Anchor latest candle close strictly to live constituent NAV so chart matches header price
+    const live = this._computeEtfMetrics(def);
+    if (candles.length > 0 && Number.isFinite(live.nav) && live.nav > 0) {
+      const last = candles[candles.length - 1];
+      last.close = live.nav;
+      last.high = Math.max(last.high, last.open, live.nav);
+      last.low = Math.min(last.low, last.open, live.nav);
+    }
+
+    return candles;
+  }
+
+  getEtfChartData(symbol, accountId = null) {
+    const clean = String(symbol || '').trim().toUpperCase();
+    const def = this.bySymbol.get(clean);
+    if (!def) throw new Error(`Unknown ETF symbol: ${symbol}`);
+    const etf = accountId
+      ? this.getAllEtfs(accountId).find((e) => e.symbol === clean) || this.getEtf(clean)
+      : this.getEtf(clean);
+    return {
+      etf,
+      candles15m: this.getEtfCandles(clean, '15m', null),
+      candles1m: this.getEtfCandles(clean, '1m', null)
+    };
+  }
 }
