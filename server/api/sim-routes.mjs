@@ -622,7 +622,9 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/admin/backups') {
       const denial = exchange.auth.requireAdmin(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
-      const backup = exchange.backups.createBackup({ reason: 'manual' });
+      const params = await parseRequestParams(req, urlObj);
+      const customReason = String(params.reason || 'manual').trim().slice(0, 48) || 'manual';
+      const backup = exchange.backups.createBackup({ reason: customReason });
       return sendJson(res, 201, {
         ok: true,
         backup,
@@ -831,7 +833,12 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const overview = exchange.resetSimulation();
       scheduler._initSlots(Date.now());
-      return sendJson(res, 200, { ok: true, overview, schedule: scheduler.getSchedule() });
+      return sendJson(res, 200, {
+        ok: true,
+        overview,
+        schedule: scheduler.getSchedule(),
+        backups: exchange.backups.isEnabled() ? exchange.backups.listBackups() : []
+      });
     }
 
     return false;

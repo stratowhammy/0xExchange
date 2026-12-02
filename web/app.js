@@ -2615,31 +2615,73 @@ function renderTeacherView() {
   drawSupplyHistoryChart('admin-supply-chart-canvas', state.monetaryHistory);
 
   // Admin Database Backups & Rollback Table
+  const bQuickStatus = $('backups-quick-status');
   const bWrap = $('backups-table-wrap');
+  const bList = state.backups || [];
+  if (bQuickStatus) {
+    bQuickStatus.textContent =
+      bList.length > 0
+        ? `${bList.length} backup${bList.length === 1 ? '' : 's'} saved (48h retention) · Latest: ${new Date(bList[0].createdAt).toLocaleString()} (${bList[0].reason}) · Security prices & full DB snapshotted hourly and before every reset.`
+        : 'Full SQLite + live security prices backed up automatically every hour & before every simulation reset.';
+  }
   if (bWrap) {
-    const bList = state.backups || [];
     if (bList.length === 0) {
       bWrap.innerHTML = '<div class="small muted">No database backups created yet (automatic hourly backups run continuously).</div>';
     } else {
       bWrap.innerHTML = `
         <table>
-          <thead><tr><th>Timestamp</th><th>Reason</th><th>0XAI Index</th><th>Trades</th><th>Size</th><th>Rollback</th></tr></thead>
+          <thead><tr><th>Timestamp</th><th>Reason</th><th>0XAI Index</th><th>Security Prices</th><th>Trades</th><th>Size</th><th>Rollback</th></tr></thead>
           <tbody>
             ${bList
-              .map(
-                (b) => `<tr>
+              .map((b, idx) => {
+                const sp = b.securityPrices || null;
+                const priceKeys = sp ? Object.keys(sp) : [];
+                const preview = priceKeys.length
+                  ? (['OHM', 'ZTA', 'NRG', 'CMP'].every((k) => sp[k]) ? ['OHM', 'ZTA', 'NRG', 'CMP'] : priceKeys.slice(0, 4))
+                      .map((k) => `${k} ${fmtDelta(sp[k].currentPrice, 2)}`)
+                      .join(' · ')
+                  : 'Stored in .db snapshot';
+                return `<tr>
                   <td class="mono small">${new Date(b.createdAt).toLocaleString()}</td>
                   <td><span class="badge">${b.reason}</span></td>
                   <td class="mono">${b.aiIndexValue ? fmtDelta(b.aiIndexValue, 2) : '—'}</td>
+                  <td class="small">
+                    <div>${priceKeys.length ? `<strong>${priceKeys.length} recorded</strong>` : 'In SQLite DB'}</div>
+                    <div class="muted mono" style="font-size:0.75rem;">${preview}</div>
+                    ${
+                      priceKeys.length
+                        ? `<button type="button" class="btn btn-ghost btn-xs" style="margin-top:3px;" data-toggle-backup-prices="${idx}">View All Prices</button>`
+                        : ''
+                    }
+                  </td>
                   <td class="mono">${b.tradesCount ?? '—'}</td>
                   <td class="mono small muted">${Math.round((b.sizeBytes || 0) / 1024)} KB</td>
                   <td><button type="button" class="btn btn-danger btn-sm" data-restore-backup="${b.filename}">Rollback</button></td>
-                </tr>`
-              )
+                </tr>
+                ${
+                  priceKeys.length
+                    ? `<tr class="hidden" id="backup-prices-row-${idx}"><td colspan="7" style="background:rgba(15,23,42,0.55);padding:8px 10px;">
+                        <div class="small" style="display:flex;flex-wrap:wrap;gap:8px 14px;">
+                          ${priceKeys
+                            .map((k) => `<span class="mono"><strong>${k}</strong>: ${fmtDelta(sp[k].currentPrice, 2)}</span>`)
+                            .join('')}
+                        </div>
+                      </td></tr>`
+                    : ''
+                }`;
+              })
               .join('')}
           </tbody>
         </table>
       `;
+      bWrap.querySelectorAll('[data-toggle-backup-prices]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const row = $(`backup-prices-row-${btn.dataset.toggleBackupPrices}`);
+          if (!row) return;
+          const hidden = row.classList.toggle('hidden');
+          btn.textContent = hidden ? 'View All Prices' : 'Hide Prices';
+        });
+      });
       bWrap.querySelectorAll('[data-restore-backup]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const fname = btn.dataset.restoreBackup;
@@ -2650,7 +2692,7 @@ function renderTeacherView() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ filename: fname })
             });
-            showToast(`Rolled back exchange state to ${fname}!`, 'success');
+            showToast(`Rolled back exchange state & security prices to ${fname}!`, 'success');
             await refreshAll();
           } catch (err) {
             showToast(err.message, 'error');
@@ -3633,16 +3675,32 @@ function bindEvents() {
   });
 
   // Admin Database Backups
-  $('btn-backup-now')?.addEventListener('click', async () => {
+  const runManualBackup = async () => {
+    const btnTop = $('btn-admin-init-backup');
+    const btnPanel = $('btn-backup-now');
+    const reasonEl = $('backup-reason-input');
+    const reason = (reasonEl?.value || '').trim() || 'manual';
+    if (btnTop) btnTop.disabled = true;
+    if (btnPanel) btnPanel.disabled = true;
     try {
-      const res = await api('/api/sim/admin/backups', { method: 'POST', body: '{}' });
+      const res = await api('/api/sim/admin/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      if (reasonEl) reasonEl.value = '';
       state.backups = res.backups || [];
       renderTeacherView();
-      showToast(`Created backup ${res.backup.filename}`, 'success');
+      showToast(`Backup initialized (${res.backup.securitiesCount || 24} security prices recorded): ${res.backup.filename}`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      if (btnTop) btnTop.disabled = false;
+      if (btnPanel) btnPanel.disabled = false;
     }
-  });
+  };
+  $('btn-backup-now')?.addEventListener('click', runManualBackup);
+  $('btn-admin-init-backup')?.addEventListener('click', runManualBackup);
 
   // DeepSeek API Key Dialog (Admin)
   const closeDeepSeekModal = () => $('deepseek-modal')?.classList.add('hidden');
@@ -3896,8 +3954,11 @@ function bindEvents() {
   });
 
   $('btn-reset-exchange').addEventListener('click', async () => {
-    await api('/api/sim/teacher/reset', { method: 'POST' });
-    showToast('Exchange reset to initial +/-5% order books!', 'info');
+    const res = await api('/api/sim/teacher/reset', { method: 'POST' });
+    if (Array.isArray(res?.backups)) {
+      state.backups = res.backups;
+    }
+    showToast('Pre-reset security prices backed up, and exchange reset to initial +/-5% order books!', 'info');
     await refreshAll();
   });
 

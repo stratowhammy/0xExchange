@@ -1680,4 +1680,98 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await app.close();
     }
   });
+
+  it('24. Backups record live security prices, auto-save before database reset, and can be initialized from Admin UI', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aix-backup-reset-test-'));
+    const dbPath = path.join(tmpDir, 'exchange.db');
+    const backupDir = path.join(tmpDir, 'backups');
+    const app = await createServer({
+      dbPath,
+      backupDir,
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      const adminLoginRes = await fetch(`${app.url}/api/sim/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin2026' })
+      });
+      const adminToken = (await adminLoginRes.json()).token;
+
+      // Verify Admin Dashboard exposes backup initialization controls
+      const html = await (await fetch(`${app.url}/`)).text();
+      assert.ok(html.includes('id="btn-admin-init-backup"'), 'Expected top-level Initialize Database Backup button in Admin UI');
+      assert.ok(html.includes('id="btn-backup-now"'), 'Expected Initialize Backup Now button in backups panel');
+
+      // Move OHM and NRG prices upward via real trades
+      app.exchange.store.setBalance('alice', 'Δ', 1_000_000, 0);
+      app.exchange.store.setBalance('bob', 'Δ', 1_000_000, 0);
+      const initialOhm = app.exchange.marketStates.get('OHM').currentPrice;
+      const ohmAsks = app.exchange.books.get('OHM').getDepth().asks;
+      app.exchange.submitOrder({
+        accountId: 'alice',
+        symbol: 'OHM',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: Number(ohmAsks[1][0]),
+        quantity: roundToStep(Number(ohmAsks[0][1]) + Number(ohmAsks[1][1]) * 0.5, 0.01),
+        propagate: false
+      });
+      const nrgAsks = app.exchange.books.get('NRG').getDepth().asks;
+      app.exchange.submitOrder({
+        accountId: 'bob',
+        symbol: 'NRG',
+        side: 'BUY',
+        type: 'LIMIT',
+        price: Number(nrgAsks[1][0]),
+        quantity: roundToStep(Number(nrgAsks[0][1]) + Number(nrgAsks[1][1]) * 0.5, 0.01),
+        propagate: false
+      });
+      const movedOhm = app.exchange.marketStates.get('OHM').currentPrice;
+      const movedNrg = app.exchange.marketStates.get('NRG').currentPrice;
+      assert.ok(movedOhm > initialOhm, `Expected OHM price to rise above ${initialOhm}, got ${movedOhm}`);
+
+      // Admin manually initializes a backup from the Admin API
+      const manualBackupRes = await fetch(`${app.url}/api/sim/admin/backups`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-session-token': adminToken },
+        body: JSON.stringify({ reason: 'pre-class-checkpoint' })
+      });
+      assert.equal(manualBackupRes.status, 201);
+      const manualJson = await manualBackupRes.json();
+      assert.equal(manualJson.backup.reason, 'pre-class-checkpoint');
+      assert.equal(manualJson.backup.securitiesCount, 24);
+      assert.equal(manualJson.backup.securityPrices.OHM.currentPrice, movedOhm);
+      assert.equal(manualJson.backup.securityPrices.NRG.currentPrice, movedNrg);
+
+      // Trigger a full database reset -> prices return to initial AND pre-reset backup records moved prices
+      const resetRes = await fetch(`${app.url}/api/sim/teacher/reset`, {
+        method: 'POST',
+        headers: { 'x-session-token': adminToken }
+      });
+      assert.equal(resetRes.status, 200);
+      const resetJson = await resetRes.json();
+      assert.equal(app.exchange.marketStates.get('OHM').currentPrice, initialOhm, 'Reset must restore catalog initial price');
+
+      const preResetBackup = (resetJson.backups || []).find((b) => b.reason === 'pre-reset');
+      assert.ok(preResetBackup, 'Reset must automatically create a pre-reset backup');
+      assert.equal(preResetBackup.securityPrices.OHM.currentPrice, movedOhm, 'pre-reset backup must record OHM price before reset');
+      assert.equal(preResetBackup.securityPrices.NRG.currentPrice, movedNrg, 'pre-reset backup must record NRG price before reset');
+
+      // Roll back to pre-reset backup -> security prices are restored
+      const restoreRes = await fetch(`${app.url}/api/sim/admin/backups/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-session-token': adminToken },
+        body: JSON.stringify({ filename: preResetBackup.filename })
+      });
+      assert.equal(restoreRes.status, 200);
+      assert.equal(app.exchange.marketStates.get('OHM').currentPrice, movedOhm, 'Restored DB must recover moved OHM price');
+      assert.equal(app.exchange.marketStates.get('NRG').currentPrice, movedNrg, 'Restored DB must recover moved NRG price');
+    } finally {
+      await app.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

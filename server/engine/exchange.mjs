@@ -298,6 +298,14 @@ export class ExchangeEngine {
   }
 
   resetSimulation() {
+    let preResetBackup = null;
+    if (this.backups && this.backups.isEnabled()) {
+      try {
+        preResetBackup = this.backups.createBackup({ reason: 'pre-reset' });
+      } catch {
+        // Ignore if running on :memory: DB where file backups are unavailable
+      }
+    }
     this.store.resetAll();
     this._bootstrapFreshExchange();
     if (this.auth) this.auth.ensureSystemAndDefaultCredentials();
@@ -306,7 +314,7 @@ export class ExchangeEngine {
       this.bonds.recordMonetarySupplySnapshot(Date.now());
     }
     const overview = this.getOverview();
-    this._emit('reset', { timestamp: Date.now(), overview });
+    this._emit('reset', { timestamp: Date.now(), overview, preResetBackup });
     return overview;
   }
 

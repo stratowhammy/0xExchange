@@ -609,6 +609,19 @@
 
     <!-- VIEW 5: ADMIN PANEL -->
     <section id="view-teacher" class="view">
+      <div class="panel teacher-admin-panel" id="admin-backup-quickbar" style="margin-bottom:14px;">
+        <div class="panel-header" style="flex-wrap:wrap;gap:10px;">
+          <div>
+            <h3 style="margin:0;">Database Backup &amp; Price Protection</h3>
+            <span class="small muted" id="backups-quick-status">Full SQLite + live security prices backed up automatically every hour &amp; before every simulation reset.</span>
+          </div>
+          <div class="inline-form">
+            <input type="text" id="backup-reason-input" placeholder="Backup label (optional, e.g. pre-session)" style="min-width:210px;" />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-admin-init-backup">Initialize Database Backup</button>
+          </div>
+        </div>
+      </div>
+
       <div class="teacher-grid">
         <div class="panel teacher-scenarios-panel">
           <div class="panel-header">
@@ -707,11 +720,11 @@
           <div class="panel-header">
             <h3>Database Backups &amp; Point-in-Time Rollback</h3>
             <div class="inline-form">
-              <span class="muted small">Auto-backup every 1h · Keeps last 48h</span>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-backup-now">Create Backup Now</button>
+              <span class="muted small">Auto-backup every 1h &amp; pre-reset · Keeps last 48h</span>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-backup-now">Initialize Backup Now</button>
             </div>
           </div>
-          <div class="schedule-table-wrap" id="backups-table-wrap" style="max-height:240px;padding:10px 12px;"></div>
+          <div class="schedule-table-wrap" id="backups-table-wrap" style="max-height:280px;padding:10px 12px;"></div>
         </div>
 
         <div class="panel teacher-admin-panel">
@@ -950,6 +963,6 @@
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=21" type="module"></script>
+  <script src="/app.js?v=22" type="module"></script>
 </body>
 </html>

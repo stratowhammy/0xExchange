@@ -50,6 +50,32 @@ export class BackupManager {
     const accountsCount = this.store.getAccounts().filter((a) => a.role !== 'MARKET_MAKER' && a.role !== 'SYSTEM').length;
     const tradesCount = Number(this.store.db.prepare('SELECT COUNT(*) AS cnt FROM trades').get().cnt || 0);
 
+    const marketStates = this.store.getAllMarketStates();
+    const securityPrices = {};
+    for (const st of marketStates) {
+      const open = Number(st.openPrice || st.currentPrice || 0);
+      const cur = Number(st.currentPrice || 0);
+      const changePct = open > 0 ? Number((((cur - open) / open) * 100).toFixed(2)) : 0;
+      securityPrices[st.symbol] = {
+        currentPrice: cur,
+        openPrice: open,
+        highPrice: Number(st.highPrice || cur),
+        lowPrice: Number(st.lowPrice || cur),
+        changePct
+      };
+    }
+
+    const etfPrices = {};
+    if (typeof this.exchange.getEtfSummaries === 'function') {
+      try {
+        for (const etf of this.exchange.getEtfSummaries()) {
+          etfPrices[etf.symbol] = Number(etf.nav || 0);
+        }
+      } catch {
+        // Ignore if catalog ETFs are unavailable during partial startup
+      }
+    }
+
     const meta = {
       filename,
       createdAt: Number(nowMs),
@@ -58,7 +84,10 @@ export class BackupManager {
       aiIndexValue: aiIdx.indexValue,
       policyRate: policy?.policyRate ?? null,
       accountsCount,
-      tradesCount
+      tradesCount,
+      securitiesCount: marketStates.length,
+      securityPrices,
+      etfPrices
     };
     fs.writeFileSync(metaDest, JSON.stringify(meta, null, 2));
 
@@ -124,7 +153,10 @@ export class BackupManager {
         aiIndexValue: meta?.aiIndexValue ?? null,
         policyRate: meta?.policyRate ?? null,
         accountsCount: meta?.accountsCount ?? null,
-        tradesCount: meta?.tradesCount ?? null
+        tradesCount: meta?.tradesCount ?? null,
+        securitiesCount: meta?.securitiesCount ?? (meta?.securityPrices ? Object.keys(meta.securityPrices).length : null),
+        securityPrices: meta?.securityPrices ?? null,
+        etfPrices: meta?.etfPrices ?? null
       });
     }
 

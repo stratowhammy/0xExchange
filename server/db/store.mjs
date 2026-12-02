@@ -361,7 +361,7 @@ export class ExchangeStore {
       DELETE FROM margin_positions;
       DELETE FROM spot_brackets;
       DELETE FROM after_hours_order_queue;
-      DELETE FROM sessions;
+      DELETE FROM sessions WHERE role != 'ADMIN';
       DELETE FROM p2p_transfers;
       DELETE FROM etf_collateral_holdings;
       DELETE FROM monetary_supply_history;
