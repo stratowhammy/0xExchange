@@ -1,5 +1,6 @@
 const state = {
   activeView: 'frontpage',
+  isAdmin: false,
   status: null,
   stories: [],
   arcs: [],
@@ -7,7 +8,6 @@ const state = {
   outlets: [],
   queue: [],
   queueSummary: null,
-  revisions: [],
   activeTag: null,
   selectedStoryId: null
 };
@@ -102,34 +102,48 @@ function formatImpactSummary(story) {
   return `<span class="${cls}">${p.symbol} ${sign}${p.pctMove.toFixed(2)}%</span><span class="muted">${rippleText}</span>`;
 }
 
+function applyRoleUi() {
+  $('nav-tab-newsroom')?.classList.toggle('hidden', !state.isAdmin);
+  if (!state.isAdmin && state.activeView === 'newsroom') {
+    switchView('frontpage');
+  }
+}
+
 async function loadAll() {
-  const [status, stories, arcs, npcs, outlets, queueData, revisions] = await Promise.all([
+  const [authMe, status, stories, arcs, npcs, outlets] = await Promise.all([
+    api('/api/auth/me').catch(() => ({ isAdmin: false })),
     api('/api/status'),
     api('/api/news?limit=120'),
     api('/api/arcs'),
     api('/api/npcs'),
-    api('/api/outlets'),
-    api('/api/queue'),
-    api('/api/revisions?limit=30')
+    api('/api/outlets')
   ]);
+  state.isAdmin = Boolean(authMe?.isAdmin);
   state.status = status;
   state.stories = stories;
   state.arcs = arcs;
   state.npcs = npcs;
   state.outlets = outlets.outlets;
-  state.queue = queueData.stories || [];
-  state.queueSummary = queueData.summary || null;
-  state.revisions = revisions || [];
 
+  if (state.isAdmin) {
+    const queueData = await api('/api/queue').catch(() => ({ stories: [], summary: null }));
+    state.queue = queueData.stories || [];
+    state.queueSummary = queueData.summary || null;
+  } else {
+    state.queue = [];
+    state.queueSummary = null;
+  }
+
+  applyRoleUi();
   renderHeader();
   populateFilterControls();
   renderFrontPage();
   renderArcsView();
-  renderAdminArcsTracker();
-  renderNewsroomLists();
-  renderDeepSeekConfig();
-  renderReleaseQueue();
-  renderRevisionsLog();
+  if (state.isAdmin) {
+    renderAdminArcsTracker();
+    renderNewsroomLists();
+    renderReleaseQueue();
+  }
 }
 
 function renderHeader() {
@@ -476,23 +490,20 @@ function renderAdminArcsTracker() {
 
   el.innerHTML = state.arcs
     .map((a) => {
-      const pct = Math.round((a.currentDay / a.duration) * 100);
       return `
         <div class="panel">
           <div class="panel-header">
             <div>
               <span class="badge badge-arc">${formatArcLabel(a.type)}</span>
               <strong style="margin-left:6px;">${a.symbol}</strong>
-              <span class="badge ${a.direction === 'UP' ? 'badge-up' : 'badge-down'}" style="margin-left:4px;">${formatSentiment(a.direction, a.intensity)}</span>
             </div>
-            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? `Day ${a.currentDay} of ${a.duration}` : `Completed (${a.duration}/${a.duration})`}</span>
+            <span class="badge ${a.active ? 'badge-up' : ''}">${a.active ? 'Developing' : 'Archive'}</span>
           </div>
           <div class="panel-body">
-            <div class="small muted">${escapeHtml(a.sector)} · ${escapeHtml(a.niche)}</div>
-            <div class="progress-track" style="margin:8px 0 10px;"><div class="progress-fill" style="width:${pct}%"></div></div>
-            <ol style="margin:0;padding-left:18px;">
-              ${a.history.map((h) => `<li class="small" style="margin-bottom:4px;">${escapeHtml(h)}</li>`).join('')}
-            </ol>
+            <div class="small muted" style="margin-bottom:8px;">${escapeHtml(a.sector)} · ${escapeHtml(a.niche)}</div>
+            <ul style="margin:0;padding-left:18px;">
+              ${a.history.map((h) => `<li class="small" style="margin-bottom:4px;">${escapeHtml(formatPublicHeadline(h))}</li>`).join('')}
+            </ul>
           </div>
         </div>
       `;
@@ -513,21 +524,6 @@ function renderNewsroomLists() {
     .join('');
 }
 
-function renderDeepSeekConfig() {
-  const cfg = state.status?.deepseek;
-  if (!cfg) return;
-  const badge = $('deepseek-key-badge');
-  if (badge) {
-    badge.textContent = cfg.hasApiKey
-      ? `API Key Ready (${cfg.apiKeySource})`
-      : 'Local Fallback (No Key Set)';
-    badge.className = `badge ${cfg.hasApiKey ? 'badge-up' : 'badge-arc'}`;
-  }
-  document.querySelectorAll('[data-deepseek-model]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.deepseekModel === cfg.model);
-  });
-}
-
 function renderReleaseQueue() {
   const listEl = $('release-queue-list');
   const sumEl = $('queue-summary-line');
@@ -535,14 +531,12 @@ function renderReleaseQueue() {
 
   const sum = state.queueSummary;
   if (sum) {
-    sumEl.textContent = `${sum.total} Prewritten · ${sum.queued} Queued · ${sum.flaggedForRevision} Flagged for Revision · ${sum.published} Published (${sum.revisedAndPublished} Revised)`;
+    sumEl.textContent = `${sum.total} Scheduled · ${sum.queued} Queued · ${sum.published} Published`;
   }
 
   const filter = $('queue-filter')?.value || 'ALL';
   const rows = state.queue.filter((item) => {
     if (filter === 'QUEUED') return item.status === 'QUEUED';
-    if (filter === 'FLAGGED') return item.status === 'QUEUED' && item.needsRevision;
-    if (filter.startsWith('E')) return item.editionDay === Number(filter.slice(1));
     return true;
   });
 
@@ -555,52 +549,25 @@ function renderReleaseQueue() {
     .map((q) => {
       const s = q.story;
       const isQueued = q.status === 'QUEUED';
-      const statusBadge =
-        q.status === 'REVISED_PUBLISHED'
-          ? '<span class="badge badge-arc">REVISED &amp; PUBLISHED</span>'
-          : q.status === 'PUBLISHED'
-            ? '<span class="badge badge-up">PUBLISHED</span>'
-            : q.needsRevision
-              ? '<span class="badge badge-down">FLAGGED FOR REVISION</span>'
-              : '<span class="badge">QUEUED</span>';
-      const depsText =
-        q.dependsOn && q.dependsOn.length > 0 ? `References: ${q.dependsOn.join(', ')}` : 'Standalone';
-      const condCount = (q.revisionConditions || []).length;
-      const upstreamFlags = (q.revisionReasons || []).filter((r) => r.type === 'UPSTREAM_STORY_ALTERED');
-
-      const arcDayBadge =
-        s.arcDay && s.arcDuration
-          ? `<span class="badge badge-arc">${formatArcLabel(s.slotType)} · Day ${s.arcDay} of ${s.arcDuration}</span>`
-          : '';
-      const dirBadge = `<span class="badge ${s.direction === 'UP' ? 'badge-up' : 'badge-down'}">${s.direction} ${s.intensityWeight}/5</span>`;
+      const statusBadge = !isQueued
+        ? '<span class="badge badge-up">PUBLISHED</span>'
+        : '<span class="badge">QUEUED</span>';
 
       return `
-        <div class="queue-row ${q.needsRevision ? 'flagged' : ''} ${!isQueued ? 'published' : ''}">
+        <div class="queue-row ${!isQueued ? 'published' : ''}">
           <div class="queue-meta">
             <div class="badge-row" style="margin-bottom:4px;">
-              <span class="badge">#${q.sequenceOrder} · ${q.storyKey}</span>
-              <span class="badge">Edition ${q.editionDay}</span>
+              <span class="badge">#${q.sequenceOrder}</span>
               <span class="badge">${s.targetSymbol}</span>
-              ${dirBadge}
-              ${arcDayBadge}
               ${statusBadge}
             </div>
-            <div><strong>${escapeHtml(s.headline)}</strong></div>
-            <div class="small muted" style="margin-top:3px;">
-              ${escapeHtml(depsText)} · ${condCount} live ${condCount === 1 ? 'condition' : 'conditions'} · ${escapeHtml(s.outlet)}
-            </div>
-            ${
-              upstreamFlags.length > 0
-                ? `<div class="small" style="color:#fcd34d;margin-top:4px;">Upstream change noted from ${upstreamFlags.map((u) => u.sourceStoryKey).join(', ')} — will revise right before press.</div>`
-                : ''
-            }
+            <div><strong>${escapeHtml(formatPublicHeadline(s.headline))}</strong></div>
+            <div class="small muted" style="margin-top:3px;">${escapeHtml(s.outlet)}</div>
           </div>
           <div class="queue-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-inspect-schema="${q.storyKey}">Inspect Schema</button>
             ${
               isQueued
-                ? `<button type="button" class="btn btn-ghost btn-sm" data-flag-story="${q.storyKey}">Flag Revision</button>
-                   <button type="button" class="btn btn-accent btn-sm" data-publish-story="${q.storyKey}">Publish Now</button>`
+                ? `<button type="button" class="btn btn-accent btn-sm" data-publish-story="${q.storyKey}">Publish Now</button>`
                 : ''
             }
           </div>
@@ -609,104 +576,17 @@ function renderReleaseQueue() {
     })
     .join('');
 
-  listEl.querySelectorAll('[data-inspect-schema]').forEach((btn) => {
-    btn.addEventListener('click', () => openSchemaModal(btn.dataset.inspectSchema));
-  });
-  listEl.querySelectorAll('[data-flag-story]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      await api(`/api/queue/${encodeURIComponent(btn.dataset.flagStory)}/flag`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Editorial desk flagged this story for pre-publish live revision.' })
-      });
-      showToast(`Flagged ${btn.dataset.flagStory} for pre-publish revision.`);
-      await loadAll();
-    });
-  });
   listEl.querySelectorAll('[data-publish-story]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const res = await api(`/api/queue/${encodeURIComponent(btn.dataset.publishStory)}/publish`, {
+      await api(`/api/queue/${encodeURIComponent(btn.dataset.publishStory)}/publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{}'
       });
-      const revNote = res.wasRevised
-        ? ` (Revised JIT via ${res.revision?.modelUsed || 'DeepSeek'}; flagged ${res.flaggedDownstream?.length || 0} downstream)`
-        : ' (Published directly — no revision needed)';
-      showToast(`Published ${btn.dataset.publishStory}${revNote}`);
+      showToast(`Published ${btn.dataset.publishStory} to the wire.`);
       await loadAll();
     });
   });
-}
-
-function renderRevisionsLog() {
-  const el = $('revisions-log-list');
-  if (!el) return;
-  if (!state.revisions || state.revisions.length === 0) {
-    el.innerHTML =
-      '<div class="small muted">No stories have required pre-publish revision yet. Revisions run just-in-time right before publication whenever live market conditions or referenced stories change.</div>';
-    return;
-  }
-
-  el.innerHTML = state.revisions
-    .map(
-      (r) => `
-      <div class="revision-item">
-        <div class="badge-row" style="justify-content:space-between;margin-bottom:4px;">
-          <div>
-            <span class="badge badge-arc">${escapeHtml(r.storyKey)}</span>
-            <span class="badge">${escapeHtml(r.modelUsed)}</span>
-            ${
-              r.flaggedDownstream && r.flaggedDownstream.length > 0
-                ? `<span class="badge badge-inv">Flagged downstream: ${escapeHtml(r.flaggedDownstream.join(', '))}</span>`
-                : ''
-            }
-          </div>
-          <span class="small muted">${new Date(r.revisedAt).toLocaleString()}</span>
-        </div>
-        <div><strong>${escapeHtml(r.revisedHeadline)}</strong></div>
-        <div class="small muted">Original: ${escapeHtml(r.originalHeadline)}</div>
-        <div class="small" style="margin-top:4px;">${escapeHtml(r.changeSummary)}</div>
-      </div>
-    `
-    )
-    .join('');
-}
-
-async function openSchemaModal(storyKey) {
-  const preview = await api(`/api/queue/${encodeURIComponent(storyKey)}/schema`);
-  const condHtml =
-    preview.triggeredConditions.length > 0
-      ? preview.triggeredConditions
-          .map(
-            (c) =>
-              `<div class="small" style="margin-bottom:4px;">• <strong>[${escapeHtml(c.severity)}]</strong> ${escapeHtml(c.reason)} <span class="muted">(${escapeHtml(c.expectedRule)} · observed: ${escapeHtml(String(c.observedValue))})</span></div>`
-          )
-          .join('')
-      : '<div class="small muted">No live conditions currently triggered — this story would publish directly with zero LLM calls unless flagged.</div>';
-
-  $('schema-modal-content').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px;">
-      <div>
-        <div class="badge-row" style="margin-bottom:6px;">
-          <span class="badge badge-arc">${escapeHtml(preview.storyKey)}</span>
-          <span class="badge">Model: ${escapeHtml(preview.deepseekModel)}</span>
-          <span class="badge ${preview.shouldRevise ? 'badge-down' : 'badge-up'}">${preview.shouldRevise ? 'WILL REVISE BEFORE PRESS' : 'READY AS WRITTEN'}</span>
-        </div>
-        <h3 style="margin:0;font-family:var(--serif);">DeepSeek Revision Prompt Schema (revision_request_v1)</h3>
-      </div>
-      <button type="button" class="btn btn-ghost btn-sm" id="btn-close-schema">✕</button>
-    </div>
-    <div class="outcome-box">
-      <div class="small muted" style="margin-bottom:4px;"><strong>Live Pre-Publish Condition Check:</strong></div>
-      ${condHtml}
-    </div>
-    <div class="small muted" style="margin-bottom:6px;">Structured JSON payload fed to DeepSeek if revision runs:</div>
-    <pre class="schema-pre">${escapeHtml(JSON.stringify(preview.payload, null, 2))}</pre>
-  `;
-
-  $('schema-modal').classList.remove('hidden');
-  $('btn-close-schema').addEventListener('click', () => $('schema-modal').classList.add('hidden'));
 }
 
 async function openArticleModal(storyId) {
@@ -781,6 +661,9 @@ async function openArticleModal(storyId) {
 }
 
 function switchView(name) {
+  if (name === 'newsroom' && !state.isAdmin) {
+    name = 'frontpage';
+  }
   state.activeView = name;
   document.querySelectorAll('.nav-tab').forEach((t) => {
     t.classList.toggle('active', t.dataset.view === name);
@@ -827,10 +710,6 @@ function bindEvents() {
     if (e.target === $('article-modal')) $('article-modal').classList.add('hidden');
   });
 
-  $('schema-modal')?.addEventListener('click', (e) => {
-    if (e.target === $('schema-modal')) $('schema-modal').classList.add('hidden');
-  });
-
   $('queue-filter')?.addEventListener('change', renderReleaseQueue);
 
   $('btn-publish-next-queued')?.addEventListener('click', async () => {
@@ -839,36 +718,7 @@ function bindEvents() {
       headers: { 'Content-Type': 'application/json' },
       body: '{}'
     });
-    const note = res.wasRevised
-      ? ` (Revised prior to press via ${res.revision?.modelUsed || 'DeepSeek'})`
-      : '';
-    showToast(`Now on the Wire: ${res.story.headline}${note}`);
-    await loadAll();
-  });
-
-  document.querySelectorAll('[data-deepseek-model]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const model = btn.dataset.deepseekModel;
-      await api('/api/admin/deepseek', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model })
-      });
-      showToast(`DeepSeek rewrite model switched to ${model}.`);
-      await loadAll();
-    });
-  });
-
-  $('btn-save-deepseek-key')?.addEventListener('click', async () => {
-    const val = $('deepseek-key-input').value.trim();
-    if (!val) return;
-    await api('/api/admin/deepseek', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: val })
-    });
-    $('deepseek-key-input').value = '';
-    showToast('DeepSeek API key saved for this server session.');
+    showToast(`Now on the Wire: ${formatPublicHeadline(res.story.headline)}`);
     await loadAll();
   });
 

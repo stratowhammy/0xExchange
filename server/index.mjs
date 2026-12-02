@@ -88,6 +88,8 @@ export async function createServer({
 
   let newsService = null;
   let newsHandler = null;
+  const internalNewsSecret = mountNews ? crypto.randomBytes(24).toString('hex') : null;
+  exchange.newsSecret = internalNewsSecret;
   if (mountNews) {
     const newsDbPath = dbPath === ':memory:' ? ':memory:' : path.join(path.dirname(dbPath), 'news-engine.db');
     newsService = new NewsService({
@@ -103,7 +105,21 @@ export async function createServer({
     if (startScheduler) {
       newsService.startScheduler();
     }
-    newsHandler = createNewsRequestHandler(newsService);
+    newsHandler = createNewsRequestHandler(newsService, {
+      authorizeAdmin: (req) => {
+        if (internalNewsSecret && req.headers['x-internal-news-secret'] === internalNewsSecret) {
+          return null;
+        }
+        const auth = exchange.auth.resolveRequestAuth(req);
+        if (auth.invalidToken) {
+          return { status: 401, error: 'Session expired or invalid. Please sign in again.' };
+        }
+        if (!auth.authenticated || !auth.isAdmin) {
+          return { status: 403, error: 'Administrator privileges required.' };
+        }
+        return null;
+      }
+    });
   }
 
   let cbStore = null;

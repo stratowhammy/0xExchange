@@ -539,7 +539,10 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const newsUrl = (exchange.newsUrl || process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
       try {
-        const nr = await fetch(`${newsUrl}/api/admin/deepseek`, { signal: AbortSignal.timeout(2000) });
+        const nr = await fetch(`${newsUrl}/api/admin/deepseek`, {
+          headers: exchange.newsSecret ? { 'x-internal-news-secret': exchange.newsSecret } : {},
+          signal: AbortSignal.timeout(2000)
+        });
         if (nr.ok) {
           return sendJson(res, 200, await nr.json());
         }
@@ -571,7 +574,10 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
         const nr = await fetch(`${newsUrl}/api/admin/deepseek`, {
           method: 'POST',
           signal: AbortSignal.timeout(2500),
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(exchange.newsSecret ? { 'x-internal-news-secret': exchange.newsSecret } : {})
+          },
           body: JSON.stringify({ model: params.model, apiKey: params.apiKey })
         });
         if (nr.ok) {

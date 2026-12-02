@@ -63,13 +63,13 @@ function serveStatic(res, reqPath) {
 
 export { NewsService };
 
-export function createNewsRequestHandler(newsService) {
+export function createNewsRequestHandler(newsService, { authorizeAdmin = null } = {}) {
   return async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Session-Token'
       });
       res.end();
       return;
@@ -78,6 +78,8 @@ export function createNewsRequestHandler(newsService) {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const pathname = urlObj.pathname;
     const method = req.method;
+    const checkAdmin = () => (typeof authorizeAdmin === 'function' ? authorizeAdmin(req) : null);
+    const isAdminRequest = () => checkAdmin() === null;
 
     try {
       if (method === 'GET' && pathname === '/health') {
@@ -126,17 +128,25 @@ export function createNewsRequestHandler(newsService) {
             marketOpen: mh ? mh.marketOpen : null
           });
         }
-        return sendJson(res, 200, {
+        const isAdmin = isAdminRequest();
+        const payload = {
           exchangeUrl: newsService.bridge.exchangeUrl,
           exchangeConnected: exchangeStatus.connected,
           markets: exchangeStatus.markets,
           marketHours: exchangeStatus.marketHours || null,
           schedule: newsService.getScheduleState(),
-          storyCount: newsService.store.countStories(),
-          activeArcs: newsService.store.getActiveArcs(),
-          queueSummary: newsService.getQueueSummary(),
-          deepseek: newsService.getDeepSeekConfig()
-        });
+          storyCount: newsService.store.countStories()
+        };
+        if (isAdmin) {
+          payload.activeArcs = newsService.store.getActiveArcs();
+          payload.queueSummary = newsService.getQueueSummary();
+          payload.deepseek = newsService.getDeepSeekConfig();
+        }
+        return sendJson(res, 200, payload);
+      }
+
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        return sendJson(res, 200, { isAdmin: isAdminRequest() });
       }
 
       if (method === 'GET' && pathname === '/api/npcs') {
@@ -148,18 +158,41 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'GET' && pathname === '/api/arcs') {
-        return sendJson(res, 200, newsService.store.getAllArcs(40));
+        const arcs = newsService.store.getAllArcs(40);
+        if (isAdminRequest()) {
+          return sendJson(res, 200, arcs);
+        }
+        return sendJson(
+          res,
+          200,
+          arcs.map((a) => ({
+            id: a.id,
+            symbol: a.symbol,
+            sector: a.sector,
+            niche: a.niche,
+            type: a.type,
+            active: a.active,
+            history: a.history,
+            updatedAt: a.updatedAt
+          }))
+        );
       }
 
       if (method === 'GET' && pathname === '/api/schema/deepseek') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         return sendJson(res, 200, DEEPSEEK_REVISION_SCHEMA);
       }
 
       if (method === 'GET' && pathname === '/api/admin/deepseek') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         return sendJson(res, 200, newsService.getDeepSeekConfig());
       }
 
       if (method === 'POST' && pathname === '/api/admin/deepseek') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const body = await parseJsonBody(req);
         const cfg = newsService.setDeepSeekConfig({
           model: body.model,
@@ -170,6 +203,8 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'GET' && pathname === '/api/queue') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         return sendJson(res, 200, {
           summary: newsService.getQueueSummary(),
           stories: newsService.getQueue()
@@ -177,6 +212,8 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'POST' && pathname === '/api/queue/publish-next') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const body = await parseJsonBody(req);
         const result = await newsService.publishNextQueuedStory({
           forceRevision: Boolean(body.forceRevision)
@@ -185,12 +222,16 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'GET' && pathname.startsWith('/api/queue/') && pathname.endsWith('/schema')) {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/schema'.length));
         const preview = await newsService.previewRevisionSchema(key);
         return sendJson(res, 200, preview);
       }
 
       if (method === 'POST' && pathname.startsWith('/api/queue/') && pathname.endsWith('/publish')) {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/publish'.length));
         const body = await parseJsonBody(req);
         const result = await newsService.publishQueuedStoryByKey(key, {
@@ -200,6 +241,8 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'POST' && pathname.startsWith('/api/queue/') && pathname.endsWith('/flag')) {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const key = decodeURIComponent(pathname.slice('/api/queue/'.length, -'/flag'.length));
         const body = await parseJsonBody(req);
         const updated = newsService.flagQueuedStory(key, body.reason);
@@ -207,6 +250,8 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'GET' && pathname === '/api/revisions') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const limit = Number(urlObj.searchParams.get('limit') || 50);
         return sendJson(res, 200, newsService.getRevisions(limit));
       }
@@ -240,23 +285,31 @@ export function createNewsRequestHandler(newsService) {
       }
 
       if (method === 'POST' && pathname === '/api/news/publish') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const body = await parseJsonBody(req);
         const result = await newsService.publishBreakingStory(body);
         return sendJson(res, 201, result);
       }
 
       if (method === 'POST' && pathname === '/api/news/daily-edition') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const result = await newsService.publishDailyEdition();
         return sendJson(res, 201, result);
       }
 
       if (method === 'POST' && pathname === '/api/news/earnings') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const body = await parseJsonBody(req);
         const result = await newsService.publishEarningsReport(body.symbol);
         return sendJson(res, 201, result);
       }
 
       if (method === 'POST' && pathname === '/api/news/schedule') {
+        const denial = checkAdmin();
+        if (denial) return sendJson(res, denial.status, { error: denial.error });
         const body = await parseJsonBody(req);
         const state = newsService.setSchedule(body);
         return sendJson(res, 200, state);

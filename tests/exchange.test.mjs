@@ -1589,4 +1589,95 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await app.close();
     }
   });
+
+  it('23. 0xNews enforces Admin-only editorial RBAC and removes internal metadata/day indicators from consumer UI & APIs', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      // 1. Consumer HTML hides Editorial Desk tab and strips internal/day/DeepSeek jargon
+      const newsHtml = await (await fetch(`${app.url}/news/`)).text();
+      assert.ok(newsHtml.includes('id="nav-tab-newsroom"'), 'Expected Editorial Desk tab element');
+      assert.ok(newsHtml.includes('class="nav-tab hidden" id="nav-tab-newsroom"'), 'Editorial Desk tab must be hidden by default');
+      assert.ok(!newsHtml.includes('Internal newsroom controls'));
+      assert.ok(!newsHtml.includes('sentiment metadata'));
+      assert.ok(!newsHtml.includes('DeepSeek'));
+      assert.ok(!newsHtml.includes('Day X of Y'));
+
+      const newsAppJs = await (await fetch(`${app.url}/news/app.js`)).text();
+      assert.ok(!newsAppJs.includes('Day ${a.currentDay} of ${a.duration}'));
+      assert.ok(!newsAppJs.includes('Day ${s.arcDay} of ${s.arcDuration}'));
+      assert.ok(!newsAppJs.includes('DeepSeek'));
+
+      // 2. Unauthenticated & non-admin student checks
+      const aliceLoginRes = await fetch(`${app.url}/api/sim/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'alice', password: process.env.STUDENT_PASSWORD || 'aix2026' })
+      });
+      const aliceCookie = (aliceLoginRes.headers.get('set-cookie') || '').split(';')[0];
+
+      const aliceMe = await (await fetch(`${app.url}/news/api/auth/me`, { headers: { Cookie: aliceCookie } })).json();
+      assert.equal(aliceMe.isAdmin, false);
+
+      const aliceStatus = await (await fetch(`${app.url}/news/api/status`, { headers: { Cookie: aliceCookie } })).json();
+      assert.equal(aliceStatus.deepseek, undefined);
+      assert.equal(aliceStatus.queueSummary, undefined);
+
+      const aliceArcs = await (await fetch(`${app.url}/news/api/arcs`, { headers: { Cookie: aliceCookie } })).json();
+      if (aliceArcs.length > 0) {
+        assert.equal(aliceArcs[0].currentDay, undefined);
+        assert.equal(aliceArcs[0].duration, undefined);
+        assert.equal(aliceArcs[0].direction, undefined);
+      }
+
+      for (const [method, endpoint] of [
+        ['POST', '/news/api/news/publish'],
+        ['POST', '/news/api/news/daily-edition'],
+        ['POST', '/news/api/news/earnings'],
+        ['POST', '/news/api/news/schedule'],
+        ['GET', '/news/api/queue'],
+        ['POST', '/news/api/queue/publish-next'],
+        ['GET', '/news/api/revisions'],
+        ['GET', '/news/api/admin/deepseek']
+      ]) {
+        const res = await fetch(`${app.url}${endpoint}`, {
+          method,
+          headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+          ...(method === 'POST' ? { body: '{}' } : {})
+        });
+        assert.equal(res.status, 403, `Expected 403 for student on ${method} ${endpoint}`);
+      }
+
+      // 3. Admin access succeeds
+      const adminLoginRes = await fetch(`${app.url}/api/sim/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin2026' })
+      });
+      const adminCookie = (adminLoginRes.headers.get('set-cookie') || '').split(';')[0];
+
+      const adminMe = await (await fetch(`${app.url}/news/api/auth/me`, { headers: { Cookie: adminCookie } })).json();
+      assert.equal(adminMe.isAdmin, true);
+
+      const editionRes = await fetch(`${app.url}/news/api/news/daily-edition`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: '{}'
+      });
+      assert.equal(editionRes.status, 201);
+
+      const publishRes = await fetch(`${app.url}/news/api/news/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ symbol: 'OHM', direction: 'UP', intensityWeight: 2 })
+      });
+      assert.equal(publishRes.status, 201);
+    } finally {
+      await app.close();
+    }
+  });
 });
