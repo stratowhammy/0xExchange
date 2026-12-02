@@ -1073,7 +1073,7 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       assert.ok(!html.includes('DTB-'));
 
       // Verify DeltaCB economy simulation bakes live 0XAI (base 1000) into macro dynamics
-      const cbSimPath = '/Users/sean/Downloads/DeltaCB/server/engine/simulation.mjs';
+      const cbSimPath = new URL('../central-bank/server/engine/simulation.mjs', import.meta.url).pathname;
       if (fs.existsSync(cbSimPath)) {
         const { evolveEconomy, getInitialEconomicState } = await import(`file://${cbSimPath}`);
         const base = getInitialEconomicState('normal', 'large_hegemon', 'normal', 'low');

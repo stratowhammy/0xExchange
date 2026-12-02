@@ -1,0 +1,49 @@
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+.tab-pane-custom {
+  display: none;
+}
+
+.tab-pane-custom.active {
+  display: block;
+}
+
+.chart-box {
+  position: relative;
+  height: 245px;
+  width: 100%;
+}
+
+.navbar-nav .nav-item.active > .nav-link {
+  color: var(--tblr-primary);
+  font-weight: 600;
+  border-bottom: 2px solid var(--tblr-primary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background-color: #f59f00;
+}
+
+.status-dot.connected {
+  background-color: #2fb344;
+  box-shadow: 0 0 6px rgba(47, 179, 68, 0.7);
+}
+
+.status-dot.offline {
+  background-color: #d63939;
+}
+
+/* Compact embed mode when DeltaCB is embedded inside 0xNet's Central Bank tab */
+body.embed-mode #main-page-header {
+  display: none;
+}
+
+body.embed-mode .page-body {
+  padding-top: 0.75rem;
+}

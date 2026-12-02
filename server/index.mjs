@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DeltaCbStore, DeltaCentralBankService, createDeltaCbRequestHandler } from '../../../Downloads/DeltaCB/server/index.mjs';
+import { DeltaCbStore, DeltaCentralBankService, createDeltaCbRequestHandler } from '../central-bank/server/index.mjs';
 import { NewsService, createNewsRequestHandler } from '../news-engine/server.mjs';
 import { handleCentralBankRoute } from './api/central-bank-routes.mjs';
 import { handleOpexRoute, sendJson } from './api/opex-routes.mjs';
@@ -114,7 +114,7 @@ export async function createServer({
     const cbDbPath =
       dbPath === ':memory:'
         ? ':memory:'
-        : process.env.DELTA_CB_DB_PATH || path.resolve(rootDir, '../../Downloads/DeltaCB/data/deltacb.db');
+        : process.env.DELTA_CB_DB_PATH || path.join(rootDir, 'central-bank', 'data', 'deltacb.db');
     cbStore = new DeltaCbStore(cbDbPath);
     cbService = new DeltaCentralBankService({
       store: cbStore,

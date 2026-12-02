@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Central Bank — Monetary Policy &amp; Delta (Δ) Treasury Desk</title>
+  <link rel="stylesheet" href="vendor/tabler/tabler.min.css" />
+  <link rel="stylesheet" href="vendor/tabler-icons/tabler-icons.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page">
+    <!-- Top Tabler Navbar -->
+    <header class="navbar navbar-expand-md d-print-none border-bottom" id="main-navbar">
+      <div class="container-xl">
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+
+        <div class="navbar-brand navbar-brand-autodark d-none-navbar-horizontal pe-0 pe-md-3">
+          <div class="d-flex align-items-center gap-2">
+            <span class="avatar avatar-sm bg-primary text-white fw-bold">Δ</span>
+            <div>
+              <div class="fw-bold lh-1">Central Bank</div>
+              <div class="text-secondary small lh-sm">CentralBankBonanza Engine · Tabler UI</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="navbar-nav flex-row order-md-last align-items-center gap-2">
+          <span class="badge bg-azure-lt d-none d-sm-inline-flex align-items-center gap-1" id="nav-calendar-badge">
+            <i class="ti ti-calendar"></i>
+            <span id="nav-calendar-text">Year 1 · Month 1 (Q1)</span>
+          </span>
+          <span class="badge bg-amber-lt d-inline-flex align-items-center gap-1" id="nav-rate-badge">
+            <i class="ti ti-percentage"></i>
+            <span>Policy: <strong id="nav-policy-rate">4.25%</strong></span>
+          </span>
+          <span class="badge bg-secondary-lt d-inline-flex align-items-center gap-1" id="nav-oxnet-badge">
+            <span class="status-dot" id="nav-oxnet-dot"></span>
+            <span id="nav-oxnet-text">0xNet Syncing</span>
+          </span>
+          <button type="button" class="btn btn-icon btn-sm btn-ghost-secondary" id="btn-theme-toggle" title="Toggle Dark/Light Theme">
+            <i class="ti ti-sun" id="theme-icon"></i>
+          </button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-sync-now">
+            <i class="ti ti-refresh me-1"></i> Sync 0xNet
+          </button>
+        </div>
+
+        <div class="collapse navbar-collapse" id="navbar-menu">
+          <ul class="navbar-nav" id="primary-tabs">
+            <li class="nav-item active" data-tab="policy">
+              <a class="nav-link" href="#policy">
+                <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-building-bank"></i></span>
+                <span class="nav-link-title">Monetary Policy Desk</span>
+              </a>
+            </li>
+            <li class="nav-item" data-tab="treasury">
+              <a class="nav-link" href="#treasury">
+                <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-coin"></i></span>
+                <span class="nav-link-title">Delta (Δ) &amp; Treasury</span>
+              </a>
+            </li>
+            <li class="nav-item" data-tab="press">
+              <a class="nav-link" href="#press">
+                <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-news"></i></span>
+                <span class="nav-link-title">Press &amp; 50-Event Web</span>
+              </a>
+            </li>
+            <li class="nav-item" data-tab="api">
+              <a class="nav-link" href="#api">
+                <span class="nav-link-icon d-md-none d-lg-inline-block"><i class="ti ti-plug-connected"></i></span>
+                <span class="nav-link-title">API &amp; 0xNet Bridge</span>
+              </a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </header>
+
+    <div class="page-wrapper">
+      <!-- Page Header -->
+      <div class="page-header d-print-none" id="main-page-header">
+        <div class="container-xl">
+          <div class="row g-2 align-items-center">
+            <div class="col">
+              <div class="page-pretitle" id="header-pretitle">Sovereign Monetary Authority · Constant Fiat Settlement (1.00 Δ)</div>
+              <h2 class="page-title" id="header-title">Central Bank — Monetary Policy &amp; Treasury Console</h2>
+            </div>
+            <div class="col-auto ms-auto d-print-none d-flex align-items-center gap-2 flex-wrap">
+              <span class="badge bg-indigo-lt" id="header-chair-badge">Governor: Helena Vance</span>
+              <span class="badge bg-cyan-lt" id="header-econ-badge">Large Reserve Hegemon</span>
+              <span class="badge bg-purple-lt" id="header-rev-badge">Rev #1</span>
+              <a class="btn btn-sm btn-outline-primary" id="btn-open-oxnet" href="/" target="_blank" rel="noopener">
+                <i class="ti ti-external-link me-1"></i> Open AIX Exchange
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Page Body -->
+      <div class="page-body">
+        <div class="container-xl">
+          <div id="toast-area" class="mb-3"></div>
+
+          <!-- TAB 1: MONETARY POLICY DESK -->
+          <section class="tab-pane-custom active" id="tab-policy">
+            <!-- Dynamic Alerts (Taper Tantrum / Active Macro Shocks) -->
+            <div id="policy-alerts" class="mb-3"></div>
+
+            <!-- 6 Core Macroeconomic KPI Cards (CentralBankBonanza IndicatorsGrid) -->
+            <div class="row row-deck row-cards mb-3" id="macro-kpis-row">
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm border-warning">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>Delta Policy Rate</span>
+                      <i class="ti ti-percentage text-warning"></i>
+                    </div>
+                    <div class="h1 mb-1 text-warning font-mono" id="kpi-policy-rate">4.25%</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span>Taylor Rule:</span>
+                      <strong class="font-mono" id="kpi-taylor-rate">4.50%</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>Headline CPI</span>
+                      <i class="ti ti-flame text-danger"></i>
+                    </div>
+                    <div class="h1 mb-1 font-mono" id="kpi-cpi">3.40%</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span id="kpi-cpi-flex">Flex: 3.9%</span>
+                      <span id="kpi-cpi-sticky">Core: 3.1%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>Real GDP Growth</span>
+                      <i class="ti ti-activity text-success"></i>
+                    </div>
+                    <div class="h1 mb-1 font-mono" id="kpi-gdp">+2.30%</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span>Potential: 2.1%</span>
+                      <span>Annualized</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>Unemployment</span>
+                      <i class="ti ti-users text-info"></i>
+                    </div>
+                    <div class="h1 mb-1 font-mono" id="kpi-unemployment">4.10%</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span>NAIRU: 4.2%</span>
+                      <span>Labor Force</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>Market &amp; Credit</span>
+                      <span class="badge bg-azure-lt" id="kpi-index-tag">0XAI</span>
+                    </div>
+                    <div class="h1 mb-1 font-mono" id="kpi-stock">Δ1,000.00</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span id="kpi-stock-chg">+0.00%</span>
+                      <strong class="font-mono" id="kpi-lending">6.85%</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-sm-6 col-lg-2">
+                <div class="card card-sm" id="kpi-yield-card">
+                  <div class="card-body">
+                    <div class="subheader d-flex justify-content-between">
+                      <span>10Y Treasury</span>
+                      <span class="badge bg-success-lt" id="kpi-curve-badge">Normal</span>
+                    </div>
+                    <div class="h1 mb-1 font-mono" id="kpi-10y">4.40%</div>
+                    <div class="text-secondary small d-flex justify-content-between">
+                      <span id="kpi-2y">2Y: 4.55%</span>
+                      <span class="font-mono" id="kpi-spread">-0.15%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Rate Decision Control + Live 0xNet Bond Offerings Correlation -->
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-lg-7">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title"><i class="ti ti-gavel me-2 text-warning"></i>Interest Rate Determination &amp; Forward Guidance</h3>
+                      <div class="card-subtitle">Rate decisions here immediately update Treasury Bond APYs offered to 0xNet traders</div>
+                    </div>
+                    <span class="badge bg-warning-lt ms-auto" id="cadence-badge">Month 1 of Q1</span>
+                  </div>
+                  <div class="card-body">
+                    <div class="mb-3">
+                      <label class="form-label d-flex justify-content-between">
+                        <span>MPC Rate Move (Basis Points)</span>
+                        <span class="text-secondary small">Taylor Rule Benchmark: <strong id="control-taylor-hint">4.50%</strong></span>
+                      </label>
+                      <div class="btn-group w-100 flex-wrap mb-2" role="group" id="bps-buttons">
+                        <button type="button" class="btn btn-outline-info btn-sm" data-bps="-100">-100</button>
+                        <button type="button" class="btn btn-outline-info btn-sm" data-bps="-75">-75</button>
+                        <button type="button" class="btn btn-outline-info btn-sm" data-bps="-50">-50</button>
+                        <button type="button" class="btn btn-outline-info btn-sm" data-bps="-25">-25</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm active" data-bps="0">HOLD 0</button>
+                        <button type="button" class="btn btn-outline-warning btn-sm" data-bps="25">+25</button>
+                        <button type="button" class="btn btn-outline-warning btn-sm" data-bps="50">+50</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-bps="75">+75</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-bps="100">+100</button>
+                      </div>
+                    </div>
+
+                    <div class="row g-3 mb-3 align-items-end">
+                      <div class="col-sm-5">
+                        <label class="form-label" for="input-target-rate">Target Delta Policy Rate (%)</label>
+                        <div class="input-group">
+                          <input type="number" class="form-control font-mono fw-bold" id="input-target-rate" step="0.25" min="0" max="20" value="4.25" />
+                          <span class="input-group-text">%</span>
+                        </div>
+                      </div>
+                      <div class="col-sm-7">
+                        <label class="form-label" for="input-policy-statement">Monetary Policy Statement (Published to 0xNet)</label>
+                        <input type="text" class="form-control" id="input-policy-statement" placeholder="e.g., Calibrating policy to anchor inflation near 2.0%..." />
+                      </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                      <div class="btn-group" role="group">
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-guidance="hawkish">
+                          <i class="ti ti-arrow-up-right me-1"></i>Hawkish Guidance
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-guidance="neutral">
+                          Data-Dependent
+                        </button>
+                        <button type="button" class="btn btn-outline-success btn-sm" data-guidance="dovish">
+                          <i class="ti ti-arrow-down-right me-1"></i>Dovish Guidance
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-guidance="silence">
+                          Silence
+                        </button>
+                      </div>
+                      <button type="button" class="btn btn-warning fw-bold" id="btn-enact-rate">
+                        <i class="ti ti-send me-1"></i> Enact Rate &amp; Push to 0xNet
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title"><i class="ti ti-certificate me-2 text-azure"></i>Correlated 0xNet Treasury Bond Rates</h3>
+                      <div class="card-subtitle">Live yields offered on 0xNet directly derived from Delta policy rate &amp; curve</div>
+                    </div>
+                  </div>
+                  <div class="table-responsive">
+                    <table class="table table-vcenter card-table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Series</th>
+                          <th>Tenor</th>
+                          <th>Offered APY</th>
+                          <th>Spread vs Policy</th>
+                        </tr>
+                      </thead>
+                      <tbody id="policy-bond-preview-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Charts Row: Yield Curve + Macro History -->
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-chart-line me-2 text-warning"></i>Delta Sovereign Yield Curve</h3>
+                    <span class="badge ms-auto" id="yield-curve-status-badge">Upward Sloping</span>
+                  </div>
+                  <div class="card-body">
+                    <div class="chart-box">
+                      <canvas id="chart-yield-curve"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-7">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-timeline me-2 text-primary"></i>Macroeconomic Trajectory (Rate · CPI · GDP · Unemployment)</h3>
+                  </div>
+                  <div class="card-body">
+                    <div class="chart-box">
+                      <canvas id="chart-macro-trends"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- MPC Vote + Dot-Plot Row -->
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-lg-6">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title"><i class="ti ti-users-group me-2 text-indigo"></i>9-Member MPC Voting Division</h3>
+                      <div class="card-subtitle" id="mpc-consensus-subtitle">Awaiting MPC rate vote</div>
+                    </div>
+                    <span class="badge bg-indigo-lt ms-auto" id="mpc-tally-badge">9-0 Consensus</span>
+                  </div>
+                  <div class="table-responsive" style="max-height: 310px;">
+                    <table class="table table-vcenter card-table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Member</th>
+                          <th>Role</th>
+                          <th>Pref</th>
+                          <th>Vote</th>
+                        </tr>
+                      </thead>
+                      <tbody id="mpc-votes-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-lg-6">
+                <div class="card">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title"><i class="ti ti-dots me-2 text-purple"></i>MPC FOMC-Style Rate Dot-Plot</h3>
+                      <div class="card-subtitle" id="dotplot-medians-subtitle">Medians — 1Y: — | 2Y: — | Long Run r*: —</div>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="chart-box">
+                      <canvas id="chart-dot-plot"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Institutional Tools, Social Health & Governance Row -->
+            <div class="row row-deck row-cards">
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-scale me-2 text-success"></i>Balance Sheet &amp; Facilities</h3>
+                  </div>
+                  <div class="card-body">
+                    <div class="d-flex justify-content-between mb-2">
+                      <span class="text-secondary">Central Bank Balance Sheet</span>
+                      <strong class="font-mono text-success" id="inst-bs-size">Δ7.20T</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-2">
+                      <span class="text-secondary">Market Credibility</span>
+                      <strong class="font-mono text-info" id="inst-credibility">78.0 / 100</strong>
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label d-flex justify-content-between" for="input-qt-pace">
+                        <span>Monthly QE / QT Pace</span>
+                        <strong class="font-mono" id="label-qt-pace">-25B/mo</strong>
+                      </label>
+                      <input type="range" class="form-range" id="input-qt-pace" min="-100" max="100" step="5" value="-25" />
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                      <label class="form-check form-switch m-0">
+                        <input class="form-check-input" type="checkbox" id="toggle-discount-window" />
+                        <span class="form-check-label">Emergency Discount Window</span>
+                      </label>
+                      <button type="button" class="btn btn-sm btn-outline-success" id="btn-apply-bs">Apply Ops</button>
+                    </div>
+                    <div id="fx-desk-box" class="border-top pt-2 d-none">
+                      <div class="d-flex justify-content-between small mb-2">
+                        <span>FX Reserves: <strong id="fx-reserves-val">—</strong></span>
+                        <span>Spread: <strong id="fx-spread-val">—</strong></span>
+                      </div>
+                      <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-cyan w-50" id="btn-fx-defend">Sell Reserves (Defend Δ)</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary w-50" id="btn-fx-accum">Accumulate Reserves</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-home-heart me-2 text-azure"></i>Social &amp; Household Health</h3>
+                  </div>
+                  <div class="card-body" id="social-metrics-body"></div>
+                </div>
+              </div>
+
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-landmark me-2 text-warning"></i>Governance &amp; Fiscal Telemetry</h3>
+                  </div>
+                  <div class="card-body" id="governance-metrics-body"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 2: DELTA (Δ) CURRENCY & TREASURY MANAGEMENT -->
+          <section class="tab-pane-custom" id="tab-treasury">
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-sm-6 col-lg-3">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader">Est. Total Δ in Circulation</div>
+                    <div class="h1 mb-1 font-mono text-azure" id="cur-monetary-base">Δ—</div>
+                    <div class="text-secondary small" id="cur-oxnet-vol">Makers + Takers + Users</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader">User-Circulating Δ Cash</div>
+                    <div class="h1 mb-1 font-mono text-info" id="cur-circulating">Δ—</div>
+                    <div class="text-secondary small" id="cur-locked">Locked in Orders: Δ—</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader">Economy Debt Transacted (Δ)</div>
+                    <div class="h1 mb-1 font-mono text-warning" id="cur-bonds-principal">Δ—</div>
+                    <div class="text-secondary small" id="cur-bonds-count">Active Bonds + Margin Credit</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-sm-6 col-lg-3">
+                <div class="card card-sm">
+                  <div class="card-body">
+                    <div class="subheader">Weighted Avg Bond Coupon</div>
+                    <div class="h1 mb-1 font-mono text-success" id="cur-avg-coupon">0.00%</div>
+                    <div class="text-secondary small" id="cur-accrued-liab">Accrued Liability: Δ0.00</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-shield-dollar me-2 text-primary"></i>Active Treasury Offering Schedule</h3>
+                    <span class="badge bg-primary-lt ms-auto">Synced to 0xNet</span>
+                  </div>
+                  <div class="table-responsive">
+                    <table class="table table-vcenter card-table table-sm">
+                      <thead>
+                        <tr>
+                          <th>Series</th>
+                          <th>Duration</th>
+                          <th>APY</th>
+                          <th>Min Principal</th>
+                        </tr>
+                      </thead>
+                      <tbody id="treasury-offerings-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-lg-7">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-chart-dots me-2 text-info"></i>0xNet Live Exchange Benchmarks</h3>
+                    <button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="btn-treasury-sync">
+                      <i class="ti ti-refresh me-1"></i> Refresh Telemetry
+                    </button>
+                  </div>
+                  <div class="card-body">
+                    <div class="row g-3" id="oxnet-benchmarks-grid">
+                      <div class="col-6 col-sm-3">
+                        <div class="border rounded p-2">
+                          <div class="text-secondary small">OHM (Digital Gold)</div>
+                          <div class="h3 mb-0 font-mono" id="bench-ohm">—</div>
+                        </div>
+                      </div>
+                      <div class="col-6 col-sm-3">
+                        <div class="border rounded p-2">
+                          <div class="text-secondary small">ZTA (Smart Ledger)</div>
+                          <div class="h3 mb-0 font-mono" id="bench-zta">—</div>
+                        </div>
+                      </div>
+                      <div class="col-6 col-sm-3">
+                        <div class="border rounded p-2">
+                          <div class="text-secondary small">NRG (Grid Power)</div>
+                          <div class="h3 mb-0 font-mono" id="bench-nrg">—</div>
+                        </div>
+                      </div>
+                      <div class="col-6 col-sm-3">
+                        <div class="border rounded p-2">
+                          <div class="text-secondary small">CMP (AI Compute)</div>
+                          <div class="h3 mb-0 font-mono" id="bench-cmp">—</div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="mt-3 text-secondary small d-flex justify-content-between flex-wrap gap-2">
+                      <span>Delta Peg Rule: <strong>1.00 Δ = 1.00 Δ (Constant Settlement Unit)</strong></span>
+                      <span id="telemetry-updated-at">Last telemetry: —</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live 0xNet Bond Issuance Ledger -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title"><i class="ti ti-ledger me-2 text-warning"></i>Live 0xNet Treasury Bond Ledger</h3>
+                  <div class="card-subtitle">Real-time record of bonds purchased &amp; redeemed by 0xNet traders</div>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table table-striped">
+                  <thead>
+                    <tr>
+                      <th>Bond ID</th>
+                      <th>Account</th>
+                      <th>Series</th>
+                      <th>Principal (Δ)</th>
+                      <th>Locked Rate</th>
+                      <th>Accrued / Paid Interest</th>
+                      <th>Status</th>
+                      <th>Purchased</th>
+                    </tr>
+                  </thead>
+                  <tbody id="treasury-ledger-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: PRESS DISPATCHES & 50-EVENT SHOCK WEB -->
+          <section class="tab-pane-custom" id="tab-press">
+            <div class="row row-deck row-cards mb-3" id="press-dispatches-grid"></div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title"><i class="ti ti-bolt me-2 text-danger"></i>CentralBankBonanza 50-Event Macroeconomic Shock Catalog</h3>
+                  <div class="card-subtitle">Inject any backwards-planned causal shock into Delta's macro simulator &amp; propagate yields to 0xNet</div>
+                </div>
+                <div class="ms-auto d-flex gap-2">
+                  <input type="text" class="form-control form-control-sm" id="event-search" placeholder="Filter events..." />
+                  <select class="form-select form-select-sm" id="event-polarity" style="width: 140px;">
+                    <option value="ALL">All Polarities</option>
+                    <option value="Positive">Positive (25)</option>
+                    <option value="Negative">Negative (25)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="table-responsive" style="max-height: 460px;">
+                <table class="table table-vcenter card-table table-hover">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Event Name &amp; Summary</th>
+                      <th>Category</th>
+                      <th>Polarity</th>
+                      <th>Tier / Impact</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="events-catalog-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 4: API & 0xNET INTEGRATION CONSOLE -->
+          <section class="tab-pane-custom" id="tab-api">
+            <div class="row row-deck row-cards mb-3">
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-settings me-2 text-primary"></i>Simulation Regime &amp; Reset</h3>
+                  </div>
+                  <div class="card-body">
+                    <form id="form-reset-sim">
+                      <div class="mb-3">
+                        <label class="form-label" for="reset-chair-name">Central Bank Governor Name</label>
+                        <input type="text" class="form-control" id="reset-chair-name" value="Helena Vance" />
+                      </div>
+                      <div class="row g-2 mb-3">
+                        <div class="col-4">
+                          <label class="form-label" for="reset-difficulty">Condition</label>
+                          <select class="form-select" id="reset-difficulty">
+                            <option value="easy">Easy (Goldilocks)</option>
+                            <option value="normal" selected>Normal</option>
+                            <option value="hard">Hard (Crisis)</option>
+                          </select>
+                        </div>
+                        <div class="col-4">
+                          <label class="form-label" for="reset-econ-type">Economy</label>
+                          <select class="form-select" id="reset-econ-type">
+                            <option value="large_hegemon" selected>Large Hegemon</option>
+                            <option value="middle_advanced">Middle Advanced</option>
+                            <option value="small_emerging">Small Open</option>
+                          </select>
+                        </div>
+                        <div class="col-4">
+                          <label class="form-label" for="reset-volatility">Volatility</label>
+                          <select class="form-select" id="reset-volatility">
+                            <option value="low">Low</option>
+                            <option value="normal" selected>Normal</option>
+                            <option value="high">High</option>
+                            <option value="extreme">Extreme</option>
+                          </select>
+                        </div>
+                      </div>
+                      <button type="submit" class="btn btn-danger w-100">
+                        <i class="ti ti-rotate me-1"></i> Reset Central Bank Simulation &amp; Sync 0xNet
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+
+              <div class="col-lg-7">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title"><i class="ti ti-api me-2 text-success"></i>Bidirectional Integration REST &amp; Webhook Contract</h3>
+                  </div>
+                  <div class="card-body">
+                    <div class="row g-2 small">
+                      <div class="col-md-6">
+                        <div class="border rounded p-2 h-100">
+                          <div class="fw-bold text-primary mb-1">Central Bank Endpoints (This App)</div>
+                          <ul class="list-unstyled mb-0 font-mono">
+                            <li>GET /api/v1/policy/current</li>
+                            <li>GET /api/v1/bonds/offerings</li>
+                            <li>GET /api/v1/currency/supply</li>
+                            <li>POST /api/v1/actions/rate-decision</li>
+                            <li>POST /api/v1/integrations/oxnet/bond-event</li>
+                            <li>POST /api/v1/integrations/oxnet/telemetry</li>
+                            <li>GET /api/v1/stream (SSE)</li>
+                          </ul>
+                        </div>
+                      </div>
+                      <div class="col-md-6">
+                        <div class="border rounded p-2 h-100">
+                          <div class="fw-bold text-warning mb-1">0xNet Endpoints (Target Exchange)</div>
+                          <ul class="list-unstyled mb-0 font-mono">
+                            <li>GET /api/sim/central-bank/state</li>
+                            <li>POST /api/sim/central-bank/webhook</li>
+                            <li>POST /api/sim/central-bank/action</li>
+                            <li>GET /api/sim/bonds/offerings</li>
+                            <li>POST /api/sim/bonds/buy</li>
+                            <li>POST /api/sim/bonds/redeem</li>
+                            <li>GET /api/sim/bonds/summary</li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title"><i class="ti ti-list-details me-2 text-info"></i>Bidirectional Webhook &amp; Sync Audit Log</h3>
+              </div>
+              <div class="table-responsive" style="max-height: 360px;">
+                <table class="table table-vcenter card-table table-sm">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Direction</th>
+                      <th>Endpoint</th>
+                      <th>Status</th>
+                      <th>Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody id="integration-logs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/tabler/tabler.min.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
+  <script src="app.js" type="module"></script>
+</body>
+</html>
