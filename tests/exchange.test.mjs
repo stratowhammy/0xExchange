@@ -841,7 +841,7 @@ describe('0xNet AI Securities Exchange Simulator', () => {
     }
   });
 
-  it('15. Disabled public signup, student vs admin login/RBAC, 6-digit account numbers, and P2P transfers', async () => {
+  it('15. Invite-code self-registration, student vs admin login/RBAC, 6-digit account numbers, and P2P transfers', async () => {
     const app = await createServer({
       dbPath: ':memory:',
       port: 0,
@@ -849,13 +849,20 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       enableCentralBankSync: false
     });
     try {
-      // Public self-registration must remain disabled (HTTP 403)
-      const regRes = await fetch(`${app.url}/api/sim/auth/register`, {
+      // Self-registration without or with an invalid invite code must fail (HTTP 403)
+      const regMissingRes = await fetch(`${app.url}/api/sim/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'stranger', displayName: 'Stranger', password: 'secret' })
+        body: JSON.stringify({ username: 'stranger', displayName: 'Stranger', password: 'secret' })
       });
-      assert.equal(regRes.status, 403);
+      assert.equal(regMissingRes.status, 403);
+
+      const regBadRes = await fetch(`${app.url}/api/sim/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'stranger', displayName: 'Stranger', password: 'secret', inviteCode: 'BOGUS-999' })
+      });
+      assert.equal(regBadRes.status, 403);
 
       // Login as student alice (assigned password aix2026) and admin (admin2026)
       const aliceLogin = await (
@@ -929,6 +936,81 @@ describe('0xNet AI Securities Exchange Simulator', () => {
 
       const jordanPort = app.exchange.getPortfolio('jordan');
       assert.equal(jordanPort.cashDelta.available, 100150);
+
+      // Admin invite code creation, student self-registration, single-use exhaustion & revocation
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/admin/invites`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Session-Token': aliceLogin.token },
+            body: JSON.stringify({ label: 'Unauthorized' })
+          })
+        ).status,
+        403
+      );
+
+      const inviteCreateRes = await fetch(`${app.url}/api/sim/admin/invites`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Session-Token': adminLogin.token },
+        body: JSON.stringify({ label: 'Spring Cohort', maxUses: 1 })
+      });
+      assert.equal(inviteCreateRes.status, 201);
+      const createdInvite = (await inviteCreateRes.json()).invite;
+      assert.ok(createdInvite.code.startsWith('AIX-'));
+      assert.equal(createdInvite.active, true);
+
+      // New user registers with the admin invite code
+      const selfRegRes = await fetch(`${app.url}/api/sim/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'maya',
+          displayName: 'Maya Chen',
+          password: 'maya-password',
+          inviteCode: createdInvite.code
+        })
+      });
+      assert.equal(selfRegRes.status, 201);
+      assert.ok((selfRegRes.headers.get('set-cookie') || '').includes('aix_session='));
+      const selfRegJson = await selfRegRes.json();
+      assert.equal(selfRegJson.ok, true);
+      assert.equal(selfRegJson.registered, true);
+      assert.equal(selfRegJson.account.id, 'maya');
+      assert.equal(selfRegJson.account.role, 'STUDENT');
+      assert.match(selfRegJson.account.accountNumber, /^\d{6}$/);
+
+      // Reusing exhausted 1-use invite code must fail (HTTP 403)
+      const reuseRes = await fetch(`${app.url}/api/sim/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'lucas', password: 'lucas-password', inviteCode: createdInvite.code })
+      });
+      assert.equal(reuseRes.status, 403);
+
+      // Revoking a multi-use invite code blocks subsequent registrations
+      const multiInv = await (
+        await fetch(`${app.url}/api/sim/admin/invites`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': adminLogin.token },
+          body: JSON.stringify({ code: 'CLASS2026', label: 'Section B', maxUses: 30 })
+        })
+      ).json();
+      assert.equal(multiInv.invite.code, 'CLASS2026');
+
+      const revokeInvRes = await fetch(`${app.url}/api/sim/admin/invites/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Session-Token': adminLogin.token },
+        body: JSON.stringify({ code: 'CLASS2026' })
+      });
+      assert.equal(revokeInvRes.status, 200);
+      assert.equal((await revokeInvRes.json()).invite.active, false);
+
+      const revokedRegRes = await fetch(`${app.url}/api/sim/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'lucas', password: 'lucas-password', inviteCode: 'CLASS2026' })
+      });
+      assert.equal(revokedRegRes.status, 403);
     } finally {
       await app.close();
     }
@@ -1063,7 +1145,8 @@ describe('0xNet AI Securities Exchange Simulator', () => {
     try {
       const html = await (await fetch(`${app.url}/`)).text();
       assert.ok(html.includes('id="landing-screen"'));
-      assert.ok(html.includes('id="btn-landing-signup"') && html.includes('disabled'));
+      assert.ok(html.includes('id="btn-landing-signup"') && html.includes('id="landing-register-form"'));
+      assert.ok(html.includes('id="reg-invite-code"') && html.includes('id="admin-invite-form"'));
       assert.ok(html.includes('id="btn-welcome-tour"'));
       assert.ok(html.includes('id="welcome-tour-overlay"'));
       assert.ok(html.includes('id="deepseek-modal"'));

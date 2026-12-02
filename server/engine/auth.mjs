@@ -301,4 +301,138 @@ export class AuthManager {
     const updated = this.store.setAccountGovernor(acct.id, Boolean(isGovernor));
     return { ok: true, account: { ...updated, isGovernor: Boolean(updated.isGovernor) } };
   }
+
+  _formatInvite(row) {
+    if (!row) return null;
+    const now = Date.now();
+    const revoked = Boolean(row.revoked);
+    const expired = row.expiresAt !== null && row.expiresAt !== undefined && Number(row.expiresAt) <= now;
+    const exhausted = Number(row.maxUses) > 0 && Number(row.usesCount) >= Number(row.maxUses);
+    const active = !revoked && !expired && !exhausted;
+    return {
+      ...row,
+      revoked,
+      expired,
+      exhausted,
+      active
+    };
+  }
+
+  createInviteCode({ code = null, label = '', maxUses = 1, expiresInHours = null, createdBy = 'admin' } = {}) {
+    let cleanCode = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!cleanCode) {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      for (let attempt = 0; attempt < 20; attempt++) {
+        let token = 'AIX-';
+        for (let i = 0; i < 6; i++) {
+          token += alphabet[crypto.randomInt(alphabet.length)];
+        }
+        if (!this.store.getInviteCode(token)) {
+          cleanCode = token;
+          break;
+        }
+      }
+    }
+    if (!cleanCode || cleanCode.length < 4) {
+      throw new Error('Invite code must be at least 4 alphanumeric characters.');
+    }
+    if (this.store.getInviteCode(cleanCode)) {
+      throw new Error(`Invite code "${cleanCode}" already exists.`);
+    }
+    const parsedMax = maxUses === null || maxUses === undefined || maxUses === '' ? 1 : Number(maxUses);
+    if (!Number.isInteger(parsedMax) || parsedMax < 0) {
+      throw new Error('Max uses must be 0 (unlimited) or a positive integer.');
+    }
+    let expiresAt = null;
+    if (expiresInHours !== null && expiresInHours !== undefined && expiresInHours !== '') {
+      const hrs = Number(expiresInHours);
+      if (!Number.isFinite(hrs) || hrs <= 0) {
+        throw new Error('Expiration hours must be a positive number.');
+      }
+      expiresAt = Date.now() + Math.round(hrs * 3600 * 1000);
+    }
+    const created = this.store.createInviteCode({
+      code: cleanCode,
+      label: String(label || '').trim(),
+      maxUses: parsedMax,
+      expiresAt,
+      createdBy: String(createdBy || 'admin'),
+      createdAt: Date.now()
+    });
+    return this._formatInvite(created);
+  }
+
+  listInviteCodes() {
+    return this.store.listInviteCodes().map((r) => this._formatInvite(r));
+  }
+
+  revokeInviteCode(code) {
+    const existing = this.store.getInviteCode(code);
+    if (!existing) throw new Error(`Unknown invite code: ${code}`);
+    return this._formatInvite(this.store.revokeInviteCode(existing.code));
+  }
+
+  registerWithInvite({ username, displayName = null, password, inviteCode }) {
+    const cleanCode = String(inviteCode || '').trim().toUpperCase();
+    if (!cleanCode) {
+      const err = new Error('An administrator invite code is required to create an account.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const invite = this._formatInvite(this.store.getInviteCode(cleanCode));
+    if (!invite) {
+      const err = new Error('Invalid invite code.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (invite.revoked) {
+      const err = new Error('This invite code has been revoked.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (invite.expired) {
+      const err = new Error('This invite code has expired.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (invite.exhausted) {
+      const err = new Error('This invite code has reached its maximum number of uses.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const cleanId = String(username || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanId || cleanId.length < 2) {
+      throw new Error('Username must be at least 2 alphanumeric characters.');
+    }
+    if (cleanId === 'market_maker' || cleanId === 'etf_vault' || cleanId === 'central_reserve') {
+      throw new Error('That username is reserved.');
+    }
+    if (this.store.getAccount(cleanId)) {
+      throw new Error(`Username "${cleanId}" is already taken.`);
+    }
+    if (!password || String(password).length < 4) {
+      throw new Error('Password must be at least 4 characters.');
+    }
+
+    const consumed = this.store.consumeInviteCode(cleanCode, Date.now());
+    if (!consumed) {
+      const err = new Error('Invite code is no longer valid.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const created = this.createAccount({
+      id: cleanId,
+      displayName: String(displayName || cleanId).trim(),
+      password: String(password),
+      role: 'STUDENT'
+    });
+    const loginRes = this.login({ username: created.id, password: String(password) });
+    return {
+      ...loginRes,
+      registered: true,
+      inviteCode: cleanCode
+    };
+  }
 }

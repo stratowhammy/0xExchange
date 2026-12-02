@@ -188,10 +188,20 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/auth/register') {
-      return sendJson(res, 403, {
-        error:
-          'Public account creation is disabled. Students receive an assigned username and password from their administrator to limit personal information stored on the server.'
+      const params = await parseRequestParams(req, urlObj);
+      const resAuth = exchange.auth.registerWithInvite({
+        username: params.username || params.id,
+        displayName: params.displayName,
+        password: params.password,
+        inviteCode: params.inviteCode
       });
+      if (resAuth?.token) {
+        res.setHeader(
+          'Set-Cookie',
+          `aix_session=${encodeURIComponent(resAuth.token)}; Path=/; HttpOnly; SameSite=Lax`
+        );
+      }
+      return sendJson(res, 201, resAuth);
     }
 
     if (method === 'GET' && pathname.startsWith('/api/sim/asset/')) {
@@ -247,6 +257,43 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       const isGovernor =
         params.isGovernor === true || params.isGovernor === 'true' || params.isGovernor === 1 || params.isGovernor === '1';
       return sendJson(res, 200, exchange.auth.setGovernor(params.accountId, isGovernor));
+    }
+
+    if (method === 'GET' && pathname === '/api/sim/admin/invites') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      return sendJson(res, 200, { invites: exchange.auth.listInviteCodes() });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/invites') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const auth = exchange.auth.resolveRequestAuth(req);
+      const params = await parseRequestParams(req, urlObj);
+      const invite = exchange.auth.createInviteCode({
+        code: params.code,
+        label: params.label,
+        maxUses: params.maxUses,
+        expiresInHours: params.expiresInHours,
+        createdBy: auth.accountId || 'admin'
+      });
+      return sendJson(res, 201, {
+        ok: true,
+        invite,
+        invites: exchange.auth.listInviteCodes()
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/invites/revoke') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      const invite = exchange.auth.revokeInviteCode(params.code);
+      return sendJson(res, 200, {
+        ok: true,
+        invite,
+        invites: exchange.auth.listInviteCodes()
+      });
     }
 
     if (method === 'GET' && pathname.startsWith('/api/sim/accounts/') && pathname.endsWith('/portfolio')) {

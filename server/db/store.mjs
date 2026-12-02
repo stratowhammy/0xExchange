@@ -283,6 +283,18 @@ export class ExchangeStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_monetary_hist_ts ON monetary_supply_history(timestamp DESC);
+
+      CREATE TABLE IF NOT EXISTS invite_codes (
+        code TEXT PRIMARY KEY,
+        label TEXT,
+        max_uses INTEGER NOT NULL DEFAULT 1,
+        uses_count INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER,
+        revoked INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL DEFAULT 'admin',
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER
+      );
     `);
 
     const cols = this.db.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
@@ -1320,6 +1332,70 @@ export class ExchangeStore {
 
   purgeExpiredSessions(now = Date.now()) {
     this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Number(now));
+  }
+
+  // ---- Invite Codes ----
+
+  createInviteCode({
+    code,
+    label = '',
+    maxUses = 1,
+    expiresAt = null,
+    createdBy = 'admin',
+    createdAt = Date.now()
+  }) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    this.db.prepare(`
+      INSERT INTO invite_codes (code, label, max_uses, uses_count, expires_at, revoked, created_by, created_at)
+      VALUES (?, ?, ?, 0, ?, 0, ?, ?)
+    `).run(cleanCode, String(label || '').trim(), Number(maxUses), expiresAt ? Number(expiresAt) : null, createdBy, Number(createdAt));
+    return this.getInviteCode(cleanCode);
+  }
+
+  getInviteCode(code) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode) return null;
+    return this.db
+      .prepare(`
+        SELECT code, label, max_uses AS maxUses, uses_count AS usesCount,
+               expires_at AS expiresAt, revoked, created_by AS createdBy,
+               created_at AS createdAt, last_used_at AS lastUsedAt
+        FROM invite_codes
+        WHERE UPPER(code) = UPPER(?)
+      `)
+      .get(cleanCode);
+  }
+
+  listInviteCodes() {
+    return this.db
+      .prepare(`
+        SELECT code, label, max_uses AS maxUses, uses_count AS usesCount,
+               expires_at AS expiresAt, revoked, created_by AS createdBy,
+               created_at AS createdAt, last_used_at AS lastUsedAt
+        FROM invite_codes
+        ORDER BY created_at DESC
+      `)
+      .all();
+  }
+
+  consumeInviteCode(code, now = Date.now()) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const res = this.db.prepare(`
+      UPDATE invite_codes
+      SET uses_count = uses_count + 1,
+          last_used_at = ?
+      WHERE UPPER(code) = UPPER(?)
+        AND revoked = 0
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (max_uses = 0 OR uses_count < max_uses)
+    `).run(Number(now), cleanCode, Number(now));
+    return res.changes > 0 ? this.getInviteCode(cleanCode) : null;
+  }
+
+  revokeInviteCode(code) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    this.db.prepare('UPDATE invite_codes SET revoked = 1 WHERE UPPER(code) = UPPER(?)').run(cleanCode);
+    return this.getInviteCode(cleanCode);
   }
 
   // ---- Peer-to-Peer Transfers ----

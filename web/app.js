@@ -36,6 +36,7 @@ const state = {
   marketHours: null,
   backOrderRecent: [],
   backups: [],
+  invites: [],
   monetaryHistory: [],
   events: [],
   leaderboard: [],
@@ -417,12 +418,13 @@ async function loadLeaderboard() {
 
 async function loadTeacherData() {
   if (!isAdmin()) return;
-  const [scenarios, schedule, marketHours, backupsRes, monHistRes] = await Promise.all([
+  const [scenarios, schedule, marketHours, backupsRes, monHistRes, invitesRes] = await Promise.all([
     api('/api/sim/teacher/scenarios'),
     api('/api/sim/schedule'),
     api('/api/sim/market-hours'),
     api('/api/sim/admin/backups').catch(() => ({ backups: [] })),
-    api('/api/sim/admin/monetary-history?limit=180').catch(() => ({ history: [] }))
+    api('/api/sim/admin/monetary-history?limit=180').catch(() => ({ history: [] })),
+    api('/api/sim/admin/invites').catch(() => ({ invites: [] }))
   ]);
   state.scenarios = scenarios;
   state.schedule = schedule;
@@ -430,6 +432,7 @@ async function loadTeacherData() {
   state.backOrderRecent = marketHours.recentOrders || [];
   state.backups = backupsRes.backups || [];
   state.monetaryHistory = monHistRes.history || [];
+  state.invites = invitesRes.invites || [];
   renderMarketSessionUi();
   if (state.activeView === 'teacher') renderTeacherView();
   if (state.activeView === 'central-bank') renderCentralBankView();
@@ -2704,6 +2707,78 @@ function renderTeacherView() {
     }
   }
 
+  // Admin Self-Registration Invite Codes Table
+  const invWrap = $('admin-invites-table');
+  if (invWrap) {
+    const invList = state.invites || [];
+    if (invList.length === 0) {
+      invWrap.innerHTML = '<div class="small muted" style="padding:10px;">No invite codes created yet. Create one above to enable trader self-registration.</div>';
+    } else {
+      invWrap.innerHTML = `
+        <table>
+          <thead><tr><th>Invite Code</th><th>Label</th><th>Uses</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            ${invList
+              .map((inv) => {
+                const statusText = inv.revoked
+                  ? 'REVOKED'
+                  : inv.expired
+                    ? 'EXPIRED'
+                    : inv.exhausted
+                      ? 'EXHAUSTED'
+                      : 'ACTIVE';
+                const statusColor = inv.active ? 'color:var(--green);' : 'color:var(--red);';
+                const maxStr = Number(inv.maxUses) === 0 ? '∞' : inv.maxUses;
+                const expStr = inv.expiresAt ? new Date(inv.expiresAt).toLocaleString() : 'Never';
+                return `<tr>
+                  <td class="mono"><strong>${inv.code}</strong> <button type="button" class="btn btn-ghost btn-xs" data-copy-invite="${inv.code}">Copy</button></td>
+                  <td>${inv.label || '<span class="muted">—</span>'}</td>
+                  <td class="mono">${inv.usesCount} / ${maxStr}</td>
+                  <td class="small muted mono">${expStr}</td>
+                  <td><span class="badge" style="${statusColor}">${statusText}</span></td>
+                  <td>${
+                    inv.revoked
+                      ? '<span class="muted small">Revoked</span>'
+                      : `<button type="button" class="btn btn-danger btn-xs" data-revoke-invite="${inv.code}">Revoke</button>`
+                  }</td>
+                </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      `;
+      invWrap.querySelectorAll('[data-copy-invite]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(btn.dataset.copyInvite);
+            showToast(`Copied invite code ${btn.dataset.copyInvite}`, 'success');
+          } catch {
+            showToast(`Invite code: ${btn.dataset.copyInvite}`, 'info');
+          }
+        });
+      });
+      invWrap.querySelectorAll('[data-revoke-invite]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            const res = await api('/api/sim/admin/invites/revoke', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code: btn.dataset.revokeInvite })
+            });
+            state.invites = res.invites || [];
+            renderTeacherView();
+            showToast(`Revoked invite code ${btn.dataset.revokeInvite}`, 'info');
+          } catch (err) {
+            showToast(err.message, 'error');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+  }
+
   // Admin Fund Transfer Dropdowns & Account Credentials Table
   const accounts = (state.accountsList || []).filter((a) => a.role !== 'MARKET_MAKER' && a.role !== 'SYSTEM');
   const fromSel = $('admin-transfer-from');
@@ -3763,7 +3838,78 @@ function bindEvents() {
     }
   });
 
-  // Sign In & Logout handlers
+  // Sign In, Invite Self-Registration & Logout handlers
+  const setLandingMode = (mode) => {
+    const isReg = mode === 'register';
+    $('landing-login-form')?.classList.toggle('hidden', isReg);
+    $('landing-register-form')?.classList.toggle('hidden', !isReg);
+    if ($('landing-auth-title')) $('landing-auth-title').textContent = isReg ? 'Create Trader Account' : 'Trader Sign In';
+    if ($('landing-auth-badge')) $('landing-auth-badge').textContent = isReg ? 'Invite Code Required' : 'Invite-Code Registration';
+    $('login-error')?.classList.add('hidden');
+    $('register-error')?.classList.add('hidden');
+  };
+
+  $('btn-landing-signup')?.addEventListener('click', () => setLandingMode('register'));
+  $('btn-landing-back-signin')?.addEventListener('click', () => setLandingMode('signin'));
+
+  $('landing-register-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('register-error');
+    errEl?.classList.add('hidden');
+    try {
+      const res = await fetch('/api/sim/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inviteCode: $('reg-invite-code').value.trim(),
+          username: $('reg-username').value.trim(),
+          displayName: $('reg-display-name').value.trim() || null,
+          password: $('reg-password').value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setSessionAuth(data.token, data.account);
+      $('landing-register-form').reset();
+      setLandingMode('signin');
+      showAppShell();
+      await bootstrapAuthenticatedSession();
+      showToast(`Account created! Signed in as ${data.account.displayName} (#${data.account.accountNumber})`, 'success');
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+  });
+
+  $('admin-invite-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const code = $('invite-code-input')?.value.trim() || null;
+      const label = $('invite-label-input')?.value.trim() || '';
+      const maxUsesVal = $('invite-max-uses')?.value;
+      const expiresVal = $('invite-expires-hours')?.value;
+      const res = await api('/api/sim/admin/invites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(code ? { code } : {}),
+          label,
+          maxUses: maxUsesVal === '' ? 1 : Number(maxUsesVal),
+          ...(expiresVal ? { expiresInHours: Number(expiresVal) } : {})
+        })
+      });
+      $('admin-invite-form').reset();
+      if ($('invite-max-uses')) $('invite-max-uses').value = '1';
+      state.invites = res.invites || [];
+      renderTeacherView();
+      showToast(`Created invite code ${res.invite.code}`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
   $('landing-login-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('login-error');
