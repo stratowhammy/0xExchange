@@ -23,7 +23,8 @@ export class ExchangeStore {
         display_name TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'STUDENT',
         initial_delta REAL NOT NULL DEFAULT 100000,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        is_governor INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS balances (
@@ -291,6 +292,9 @@ export class ExchangeStore {
     if (!cols.includes('password_hash')) {
       this.db.exec('ALTER TABLE accounts ADD COLUMN password_hash TEXT;');
     }
+    if (!cols.includes('is_governor')) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN is_governor INTEGER NOT NULL DEFAULT 0;');
+    }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_number ON accounts(account_number);');
 
     const marginCols = this.db.prepare('PRAGMA table_info(margin_positions)').all().map((c) => c.name);
@@ -392,7 +396,7 @@ export class ExchangeStore {
   getAccounts() {
     return this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts ORDER BY role DESC, id ASC'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, is_governor AS isGovernor FROM accounts ORDER BY role DESC, id ASC'
       )
       .all();
   }
@@ -400,7 +404,7 @@ export class ExchangeStore {
   getAccount(id) {
     return this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE id = ?'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, is_governor AS isGovernor FROM accounts WHERE id = ?'
       )
       .get(id);
   }
@@ -408,7 +412,7 @@ export class ExchangeStore {
   getAccountByNumber(accountNumber) {
     return this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE account_number = ?'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, is_governor AS isGovernor FROM accounts WHERE account_number = ?'
       )
       .get(String(accountNumber || '').trim());
   }
@@ -422,13 +426,13 @@ export class ExchangeStore {
     }
     const byId = this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE LOWER(id) = LOWER(?)'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, is_governor AS isGovernor FROM accounts WHERE LOWER(id) = LOWER(?)'
       )
       .get(clean);
     if (byId) return byId;
     return this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber FROM accounts WHERE LOWER(display_name) = LOWER(?)'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, is_governor AS isGovernor FROM accounts WHERE LOWER(display_name) = LOWER(?)'
       )
       .get(clean);
   }
@@ -439,20 +443,20 @@ export class ExchangeStore {
     if (/^\d{6}$/.test(clean)) {
       const byNum = this.db
         .prepare(
-          'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE account_number = ?'
+          'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash, is_governor AS isGovernor FROM accounts WHERE account_number = ?'
         )
         .get(clean);
       if (byNum) return byNum;
     }
     const byId = this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE LOWER(id) = LOWER(?)'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash, is_governor AS isGovernor FROM accounts WHERE LOWER(id) = LOWER(?)'
       )
       .get(clean);
     if (byId) return byId;
     return this.db
       .prepare(
-        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash FROM accounts WHERE LOWER(display_name) = LOWER(?)'
+        'SELECT id, display_name AS displayName, role, initial_delta AS initialDelta, created_at AS createdAt, account_number AS accountNumber, password_hash AS passwordHash, is_governor AS isGovernor FROM accounts WHERE LOWER(display_name) = LOWER(?)'
       )
       .get(clean);
   }
@@ -464,6 +468,11 @@ export class ExchangeStore {
     if (passwordHash !== null && passwordHash !== undefined) {
       this.db.prepare('UPDATE accounts SET password_hash = ? WHERE id = ?').run(String(passwordHash), id);
     }
+    return this.getAccount(id);
+  }
+
+  setAccountGovernor(id, isGovernor) {
+    this.db.prepare('UPDATE accounts SET is_governor = ? WHERE id = ?').run(isGovernor ? 1 : 0, id);
     return this.getAccount(id);
   }
 
@@ -1296,7 +1305,7 @@ export class ExchangeStore {
     return this.db
       .prepare(`
         SELECT s.token, s.account_id AS accountId, s.role, s.created_at AS createdAt, s.expires_at AS expiresAt,
-               a.display_name AS displayName, a.account_number AS accountNumber
+               a.display_name AS displayName, a.account_number AS accountNumber, a.is_governor AS isGovernor
         FROM sessions s
         JOIN accounts a ON a.id = s.account_id
         WHERE s.token = ?

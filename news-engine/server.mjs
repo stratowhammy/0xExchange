@@ -61,34 +61,10 @@ function serveStatic(res, reqPath) {
   fs.createReadStream(resolved).pipe(res);
 }
 
-export async function createNewsServer({
-  dbPath = path.join(rootDir, 'data', 'news-engine.db'),
-  host = process.env.HOST || '0.0.0.0',
-  port = Number(process.env.NEWS_PORT || 8095),
-  exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
-  newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8095)}`,
-  startScheduler = true,
-  seedInitial = true,
-  autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000),
-  deepseekModel = process.env.DEEPSEEK_MODEL || null,
-  deepseekApiKey = process.env.DEEPSEEK_API_KEY || null,
-  deepseekApiUrl = process.env.DEEPSEEK_API_URL || 'https://api.deepseek.com/v1/chat/completions'
-} = {}) {
-  const newsService = new NewsService({
-    dbPath,
-    exchangeUrl,
-    newsBaseUrl,
-    seedInitial,
-    autoIntervalMs,
-    deepseekModel,
-    deepseekApiKey,
-    deepseekApiUrl
-  });
-  if (startScheduler) {
-    newsService.startScheduler();
-  }
+export { NewsService };
 
-  const server = http.createServer(async (req, res) => {
+export function createNewsRequestHandler(newsService) {
+  return async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
@@ -307,7 +283,37 @@ export async function createNewsServer({
     } catch (err) {
       return sendJson(res, 400, { error: err.message });
     }
+  };
+}
+
+export async function createNewsServer({
+  dbPath = path.join(rootDir, 'data', 'news-engine.db'),
+  host = process.env.HOST || '0.0.0.0',
+  port = Number(process.env.NEWS_PORT || 8095),
+  exchangeUrl = process.env.EXCHANGE_URL || 'http://127.0.0.1:8080',
+  newsBaseUrl = process.env.NEWS_PUBLIC_URL || `http://127.0.0.1:${Number(process.env.NEWS_PORT || 8095)}`,
+  startScheduler = true,
+  seedInitial = true,
+  autoIntervalMs = Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000),
+  deepseekModel = process.env.DEEPSEEK_MODEL || null,
+  deepseekApiKey = process.env.DEEPSEEK_API_KEY || null,
+  deepseekApiUrl = process.env.DEEPSEEK_API_URL || 'https://api.deepseek.com/v1/chat/completions'
+} = {}) {
+  const newsService = new NewsService({
+    dbPath,
+    exchangeUrl,
+    newsBaseUrl,
+    seedInitial,
+    autoIntervalMs,
+    deepseekModel,
+    deepseekApiKey,
+    deepseekApiUrl
   });
+  if (startScheduler) {
+    newsService.startScheduler();
+  }
+
+  const server = http.createServer(createNewsRequestHandler(newsService));
 
   await new Promise((resolve) => server.listen(port, host, resolve));
   const addr = server.address();

@@ -1434,4 +1434,159 @@ describe('0xNet AI Securities Exchange Simulator', () => {
       await app.close();
     }
   });
+
+  it('22. Single-port /news/ and /central-bank/ routing with Admin and Governor RBAC', async () => {
+    const app = await createServer({
+      dbPath: ':memory:',
+      port: 0,
+      startScheduler: false,
+      enableCentralBankSync: false
+    });
+    try {
+      // 1. News wire is served on the same port under /news/
+      const newsHtmlRes = await fetch(`${app.url}/news/`);
+      assert.equal(newsHtmlRes.status, 200);
+      const newsHtml = await newsHtmlRes.text();
+      assert.ok(newsHtml.includes('0xNews'), 'Expected 0xNews HTML at /news/');
+
+      const newsStatusRes = await fetch(`${app.url}/news/api/status`);
+      assert.equal(newsStatusRes.status, 200);
+      const newsStatus = await newsStatusRes.json();
+      assert.equal(newsStatus.exchangeConnected, true);
+
+      // 2. Unauthenticated access to /central-bank/ is forbidden
+      const unauthCbRes = await fetch(`${app.url}/central-bank/`);
+      assert.equal(unauthCbRes.status, 403);
+
+      // 3. Login as admin and verify /central-bank/ + cookie auth
+      const adminLoginRes = await fetch(`${app.url}/api/sim/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin2026' })
+      });
+      assert.equal(adminLoginRes.status, 200);
+      const adminCookie = (adminLoginRes.headers.get('set-cookie') || '').split(';')[0];
+      assert.ok(adminCookie.startsWith('aix_session='), 'Expected aix_session cookie on login');
+      const adminLoginJson = await adminLoginRes.json();
+      const adminToken = adminLoginJson.token;
+
+      const adminCbRes = await fetch(`${app.url}/central-bank/`, {
+        headers: { Cookie: adminCookie }
+      });
+      assert.equal(adminCbRes.status, 200);
+      const adminCbHtml = await adminCbRes.text();
+      assert.ok(adminCbHtml.includes('Central Bank'), 'Expected Central Bank HTML at /central-bank/');
+
+      // 4. Login as student alice (not a governor) -> 403 on controls & /central-bank/, 200 on public metrics
+      const aliceLoginRes = await fetch(`${app.url}/api/sim/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'alice', password: process.env.STUDENT_PASSWORD || 'aix2026' })
+      });
+      assert.equal(aliceLoginRes.status, 200);
+      const aliceCookie = (aliceLoginRes.headers.get('set-cookie') || '').split(';')[0];
+      const aliceJson = await aliceLoginRes.json();
+      const aliceToken = aliceJson.token;
+      assert.equal(aliceJson.account.isGovernor, false);
+
+      assert.equal((await fetch(`${app.url}/central-bank/`, { headers: { Cookie: aliceCookie } })).status, 403);
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/central-bank/action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': aliceToken },
+            body: JSON.stringify({ action: 'rate-decision', deltaBps: 25 })
+          })
+        ).status,
+        403
+      );
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': aliceToken },
+            body: JSON.stringify({})
+          })
+        ).status,
+        403
+      );
+      assert.equal(
+        (await fetch(`${app.url}/api/sim/admin/monetary-history`, { headers: { 'x-session-token': aliceToken } })).status,
+        403
+      );
+
+      // Public transparency endpoints remain accessible to non-governor students
+      assert.equal(
+        (await fetch(`${app.url}/api/sim/central-bank/state`, { headers: { 'x-session-token': aliceToken } })).status,
+        200
+      );
+      assert.equal(
+        (await fetch(`${app.url}/api/sim/bonds/offerings`, { headers: { 'x-session-token': aliceToken } })).status,
+        200
+      );
+
+      // 5. Admin designates alice as a Central Bank Governor
+      const grantRes = await fetch(`${app.url}/api/sim/admin/accounts/governor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-session-token': adminToken },
+        body: JSON.stringify({ accountId: 'alice', isGovernor: true })
+      });
+      assert.equal(grantRes.status, 200);
+      const grantJson = await grantRes.json();
+      assert.equal(grantJson.account.isGovernor, true);
+
+      const aliceMe = await (
+        await fetch(`${app.url}/api/sim/auth/me`, { headers: { 'x-session-token': aliceToken } })
+      ).json();
+      assert.equal(aliceMe.account.isGovernor, true);
+
+      // Governor alice can now access /central-bank/, monetary history, and CB controls
+      assert.equal((await fetch(`${app.url}/central-bank/`, { headers: { Cookie: aliceCookie } })).status, 200);
+      assert.equal(
+        (await fetch(`${app.url}/central-bank/api/v1/policy/current`, { headers: { Cookie: aliceCookie } })).status,
+        200
+      );
+      assert.equal(
+        (await fetch(`${app.url}/api/sim/admin/monetary-history`, { headers: { 'x-session-token': aliceToken } })).status,
+        200
+      );
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': aliceToken },
+            body: JSON.stringify({ propagateToMarkets: false })
+          })
+        ).status,
+        200
+      );
+
+      // Governor alice still cannot access non-CB admin endpoints
+      assert.equal(
+        (await fetch(`${app.url}/api/sim/admin/backups`, { headers: { 'x-session-token': aliceToken } })).status,
+        403
+      );
+
+      // 6. Admin revokes alice's Governor status
+      const revokeRes = await fetch(`${app.url}/api/sim/admin/accounts/governor`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-session-token': adminToken },
+        body: JSON.stringify({ accountId: 'alice', isGovernor: false })
+      });
+      assert.equal(revokeRes.status, 200);
+      assert.equal((await fetch(`${app.url}/central-bank/`, { headers: { Cookie: aliceCookie } })).status, 403);
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/central-bank/autopilot/step`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': aliceToken },
+            body: JSON.stringify({})
+          })
+        ).status,
+        403
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });

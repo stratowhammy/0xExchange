@@ -50,7 +50,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/sync') {
-      const denial = exchange.auth.requireAdmin(req);
+      const denial = exchange.auth.requireCentralBankAccess(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const pull = await exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false });
       const push = await exchange.bonds.pushTelemetryToDeltaCb();
@@ -63,7 +63,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/action') {
-      const denial = exchange.auth.requireAdmin(req);
+      const denial = exchange.auth.requireCentralBankAccess(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const actionMap = {
@@ -84,7 +84,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
       try {
         const cbRes = await fetch(`${exchange.bonds.deltaCbUrl}${targetEndpoint}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: exchange.bonds._deltaCbHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(params.payload || params),
           signal: controller.signal
         });
@@ -116,7 +116,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot') {
-      const denial = exchange.auth.requireAdmin(req);
+      const denial = exchange.auth.requireCentralBankAccess(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       const autopilot = exchange.bonds.setAutopilotConfig({
@@ -132,7 +132,7 @@ export async function handleCentralBankRoute(req, res, urlObj, exchange) {
     }
 
     if (method === 'POST' && pathname === '/api/sim/central-bank/autopilot/step') {
-      const denial = exchange.auth.requireAdmin(req);
+      const denial = exchange.auth.requireCentralBankAccess(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       if (params.mode) {

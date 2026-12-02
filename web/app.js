@@ -51,6 +51,14 @@ function isAdmin() {
   return state.currentUser?.role === 'ADMIN';
 }
 
+function isGovernor() {
+  return Boolean(state.currentUser?.isGovernor);
+}
+
+function canAccessCentralBank() {
+  return isAdmin() || isGovernor();
+}
+
 const $ = (id) => document.getElementById(id);
 
 function fmtNum(val, decimals = 2) {
@@ -273,13 +281,15 @@ function showAppShell() {
 
 function applyRoleUi() {
   const admin = isAdmin();
+  const cbAccess = canAccessCentralBank();
   $('nav-tab-admin')?.classList.toggle('hidden', !admin);
   $('admin-account-switcher')?.classList.toggle('hidden', !admin);
   $('student-account-badge')?.classList.toggle('hidden', admin);
-  $('cb-admin-actions')?.classList.toggle('hidden', !admin);
-  $('cb-admin-section')?.classList.toggle('hidden', !admin);
+  $('cb-admin-actions')?.classList.toggle('hidden', !cbAccess);
+  $('cb-admin-section')?.classList.toggle('hidden', !cbAccess);
   $('btn-bonds-sync')?.classList.toggle('hidden', !admin);
   $('topbar-role-badge')?.classList.toggle('hidden', !admin);
+  $('topbar-governor-badge')?.classList.toggle('hidden', admin || !isGovernor());
 
   if (state.currentUser) {
     if ($('topbar-user-name')) $('topbar-user-name').textContent = state.currentUser.displayName || state.currentUser.id;
@@ -2668,7 +2678,7 @@ function renderTeacherView() {
   if (acctTbl) {
     acctTbl.innerHTML = `
       <table>
-        <thead><tr><th>Username</th><th>Display Name</th><th>6-Digit Account #</th><th>Role</th></tr></thead>
+        <thead><tr><th>Username</th><th>Display Name</th><th>6-Digit Account #</th><th>Role</th><th>Central Bank</th></tr></thead>
         <tbody>
           ${accounts
             .map(
@@ -2676,13 +2686,37 @@ function renderTeacherView() {
                 <td class="mono"><strong>${a.id}</strong></td>
                 <td>${a.displayName}</td>
                 <td class="mono">#${a.accountNumber || '—'}</td>
-                <td><span class="badge">${a.role}</span></td>
+                <td><span class="badge">${a.role}</span>${a.isGovernor ? ' <span class="badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.4);">GOVERNOR</span>' : ''}</td>
+                <td>${
+                  a.role === 'ADMIN'
+                    ? '<span class="muted small">Full Access</span>'
+                    : `<button class="btn btn-xs ${a.isGovernor ? 'btn-danger' : 'btn-ghost'} btn-toggle-governor" data-account-id="${a.id}" data-next="${a.isGovernor ? '0' : '1'}">${a.isGovernor ? 'Revoke Governor' : 'Make Governor'}</button>`
+                }</td>
               </tr>`
             )
             .join('')}
         </tbody>
       </table>
     `;
+    acctTbl.querySelectorAll('.btn-toggle-governor').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const accountId = btn.dataset.accountId;
+        const isGovernor = btn.dataset.next === '1';
+        btn.disabled = true;
+        try {
+          await api('/api/sim/admin/accounts/governor', {
+            method: 'POST',
+            body: JSON.stringify({ accountId, isGovernor })
+          });
+          await loadAccounts();
+          renderTeacherView();
+        } catch (err) {
+          alert(err.message || 'Failed to update Governor status');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
   }
 }
 
@@ -2857,9 +2891,9 @@ function resolveCompanionUrl(rawUrl, fallbackPort) {
 
 function renderCentralBankView() {
   const cb = state.centralBank;
-  const admin = isAdmin();
-  const deltaCbUrl = resolveCompanionUrl(cb?.deltaCbUrl, 8090);
-  if ($('btn-cb-open-standalone')) $('btn-cb-open-standalone').href = deltaCbUrl;
+  const cbAccess = canAccessCentralBank();
+  const deltaCbUrl = '/central-bank';
+  if ($('btn-cb-open-standalone')) $('btn-cb-open-standalone').href = `${deltaCbUrl}/`;
 
   const supplyStrip = $('cb-supply-strip');
   if (supplyStrip && cb) {
@@ -2917,7 +2951,7 @@ function renderCentralBankView() {
   }
 
   // Stop here for normal users — remove all Central Bank panel controls & iframes
-  if (!admin) {
+  if (!cbAccess) {
     return;
   }
 
@@ -3003,7 +3037,17 @@ function switchView(viewName) {
     Promise.all([loadCentralBankAndBonds(true), loadPortfolio()]);
   }
   if (viewName === 'central-bank') {
-    Promise.all([loadCentralBankAndBonds(true), isAdmin() ? loadTeacherData() : Promise.resolve()]);
+    Promise.all([
+      loadCentralBankAndBonds(true),
+      canAccessCentralBank()
+        ? api('/api/sim/admin/monetary-history?limit=180')
+            .then((r) => {
+              state.monetaryHistory = r.history || [];
+            })
+            .catch(() => {})
+        : Promise.resolve(),
+      isAdmin() ? loadTeacherData() : Promise.resolve()
+    ]);
   }
   if (viewName === 'dossiers') renderDossierCatalog(state.activeSymbol);
   if (viewName === 'interconnections') renderInterconnectionMap();
@@ -4101,7 +4145,7 @@ async function bootstrapAuthenticatedSession() {
 async function init() {
   const newsLink = $('nav-news-link');
   if (newsLink) {
-    newsLink.href = resolveCompanionUrl(null, 8095);
+    newsLink.href = '/news/';
   }
   const urlParams = new URLSearchParams(window.location.search);
   const requestedSymbol = urlParams.get('symbol') || urlParams.get('search');

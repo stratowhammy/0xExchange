@@ -29,7 +29,7 @@ function sendCsv(res, filename, csvBody) {
 }
 
 function pushNewsSync(schedule, exchange) {
-  const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+  const newsUrl = (exchange?.newsUrl || process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
   if (process.env.DISABLE_NEWS_SPEED_PUSH === 'true') return;
   const mh = exchange.marketHours ? exchange.marketHours.getStatus() : null;
   fetch(`${newsUrl}/api/news/sync-speed`, {
@@ -155,11 +155,18 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'POST' && pathname === '/api/sim/auth/login') {
       const params = await parseRequestParams(req, urlObj);
       const resAuth = exchange.auth.login({ username: params.username, password: params.password });
+      if (resAuth?.token) {
+        res.setHeader(
+          'Set-Cookie',
+          `aix_session=${encodeURIComponent(resAuth.token)}; Path=/; HttpOnly; SameSite=Lax`
+        );
+      }
       return sendJson(res, 200, resAuth);
     }
 
     if (method === 'POST' && pathname === '/api/sim/auth/logout') {
       const token = exchange.auth.extractToken(req);
+      res.setHeader('Set-Cookie', 'aix_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
       return sendJson(res, 200, exchange.auth.logout(token));
     }
 
@@ -174,7 +181,8 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
           id: auth.accountId,
           displayName: auth.displayName,
           role: auth.role,
-          accountNumber: auth.accountNumber
+          accountNumber: auth.accountNumber,
+          isGovernor: Boolean(auth.isGovernor)
         }
       });
     }
@@ -230,6 +238,15 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const params = await parseRequestParams(req, urlObj);
       return sendJson(res, 200, exchange.auth.resetPassword(params.accountId, params.password));
+    }
+
+    if (method === 'POST' && pathname === '/api/sim/admin/accounts/governor') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const params = await parseRequestParams(req, urlObj);
+      const isGovernor =
+        params.isGovernor === true || params.isGovernor === 'true' || params.isGovernor === 1 || params.isGovernor === '1';
+      return sendJson(res, 200, exchange.auth.setGovernor(params.accountId, isGovernor));
     }
 
     if (method === 'GET' && pathname.startsWith('/api/sim/accounts/') && pathname.endsWith('/portfolio')) {
@@ -520,7 +537,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     if (method === 'GET' && pathname === '/api/sim/admin/deepseek') {
       const denial = exchange.auth.requireAdmin(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
-      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+      const newsUrl = (exchange.newsUrl || process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
       try {
         const nr = await fetch(`${newsUrl}/api/admin/deepseek`, { signal: AbortSignal.timeout(2000) });
         if (nr.ok) {
@@ -549,7 +566,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       if (params.model) {
         exchange.store.setSetting('deepseek_model', String(params.model).trim());
       }
-      const newsUrl = (process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
+      const newsUrl = (exchange.newsUrl || process.env.NEWS_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
       try {
         const nr = await fetch(`${newsUrl}/api/admin/deepseek`, {
           method: 'POST',
@@ -576,7 +593,7 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
     // ---- Admin Monetary Supply Time-Series & Hourly Backups ----
 
     if (method === 'GET' && pathname === '/api/sim/admin/monetary-history') {
-      const denial = exchange.auth.requireAdmin(req);
+      const denial = exchange.auth.requireCentralBankAccess(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
       const limit = Number(urlObj.searchParams.get('limit') || 240);
       return sendJson(res, 200, {

@@ -134,6 +134,7 @@
 
       <div class="account-box" id="student-account-badge">
         <span class="badge hidden" id="topbar-role-badge">ADMIN</span>
+        <span class="badge hidden" id="topbar-governor-badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.4);">GOVERNOR</span>
         <strong id="topbar-user-name">—</strong>
         <span class="mono muted small" id="topbar-user-acctnum">#—</span>
       </div>
@@ -157,7 +158,7 @@
     <button class="nav-tab" data-view="dossiers">Company Profiles</button>
     <button class="nav-tab" data-view="interconnections">Sector Map</button>
     <button class="nav-tab" data-view="portfolio">Portfolio</button>
-    <a class="nav-tab" id="nav-news-link" href="http://127.0.0.1:8095" target="_blank" rel="noopener" style="text-decoration:none;color:#67e8f9;">0xNews ↗</a>
+    <a class="nav-tab" id="nav-news-link" href="/news/" target="_blank" rel="noopener" style="text-decoration:none;color:#67e8f9;">0xNews ↗</a>
     <button class="nav-tab hidden" id="nav-tab-admin" data-view="teacher" style="opacity:0.82;">Admin</button>
     <div class="nav-spacer"></div>
     <div class="nav-news-ticker" id="nav-news-ticker">
@@ -831,7 +832,7 @@
         </div>
         <div class="view-actions hidden" id="cb-admin-actions">
           <button class="btn btn-ghost btn-sm" id="btn-cb-toggle-mode">Summary View</button>
-          <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="http://127.0.0.1:8090" target="_blank" rel="noopener">Central Bank Console ↗</a>
+          <a class="btn btn-primary btn-sm" id="btn-cb-open-standalone" href="/central-bank/" target="_blank" rel="noopener">Central Bank Console ↗</a>
         </div>
       </div>
 
@@ -948,6 +949,6 @@
   </div>
 
   <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-  <script src="/app.js?v=19" type="module"></script>
+  <script src="/app.js?v=20" type="module"></script>
 </body>
 </html>

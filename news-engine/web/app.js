@@ -31,7 +31,8 @@ function showToast(msg) {
 }
 
 async function api(url, options = {}) {
-  const res = await fetch(url, options);
+  const targetUrl = url.startsWith('/') ? url.slice(1) : url;
+  const res = await fetch(targetUrl, options);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -710,7 +711,7 @@ async function openSchemaModal(storyKey) {
 
 async function openArticleModal(storyId) {
   const { story, related } = await api(`/api/news/${storyId}`);
-  const exchangeUrl = state.status?.exchangeUrl || 'http://127.0.0.1:8080';
+  const exchangeUrl = '/';
   const publicHeadline = formatPublicHeadline(story.headline);
   const arcBadge = story.arcType
     ? `<span class="badge badge-arc">${formatArcLabel(story.arcType).toUpperCase()}</span>`
@@ -790,7 +791,7 @@ function switchView(name) {
 }
 
 function connectSSE() {
-  const es = new EventSource('/api/stream');
+  const es = new EventSource('api/stream');
   es.addEventListener('story', async () => {
     await loadAll();
   });

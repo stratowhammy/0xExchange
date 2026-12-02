@@ -77,11 +77,20 @@ function computeCurveFromRate(policyRate, y2y = null, y10y = null) {
 export const CENTRAL_BANK_BOT_MODES = ['HAWKISH', 'MODERATE', 'DOVISH'];
 
 export class TreasuryBondManager {
-  constructor(exchange, { deltaCbUrl = null } = {}) {
+  constructor(exchange, { deltaCbUrl = null, internalSecret = null } = {}) {
     this.exchange = exchange;
     this.store = exchange.store;
     this.deltaCbUrl = (deltaCbUrl || process.env.DELTA_CB_URL || 'http://127.0.0.1:8090').replace(/\/+$/, '');
+    this.internalSecret = internalSecret;
     this._ensureInitialPolicy();
+  }
+
+  _deltaCbHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (this.internalSecret) {
+      headers['x-internal-cb-secret'] = this.internalSecret;
+    }
+    return headers;
   }
 
   getBorrowRates(policy = null) {
@@ -893,7 +902,7 @@ export class TreasuryBondManager {
     try {
       await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this._deltaCbHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           eventType,
           bond,
@@ -919,7 +928,7 @@ export class TreasuryBondManager {
     try {
       const res = await fetch(`${this.deltaCbUrl}/api/v1/integrations/oxnet/telemetry`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this._deltaCbHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           exchangeIndex: aiIndex.indexValue,
           aiIndex,
@@ -952,7 +961,7 @@ export class TreasuryBondManager {
     try {
       const res = await fetch(`${this.deltaCbUrl}/api/v1/integrations/oxnet/policy-sync`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this._deltaCbHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           policyRate: cur.policyRate,
           rateDeltaBps: meta.rateDeltaBps ?? 0,
@@ -982,6 +991,7 @@ export class TreasuryBondManager {
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
       const res = await fetch(`${this.deltaCbUrl}/api/v1/policy/current`, {
+        headers: this._deltaCbHeaders(),
         signal: controller.signal
       });
       if (!res.ok) throw new Error(`Central Bank returned HTTP ${res.status}`);

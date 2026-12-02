@@ -138,7 +138,8 @@ export class AuthManager {
         id: acct.id,
         displayName: acct.displayName,
         role: acct.role,
-        accountNumber: acct.accountNumber
+        accountNumber: acct.accountNumber,
+        isGovernor: Boolean(acct.isGovernor)
       }
     };
   }
@@ -166,6 +167,17 @@ export class AuthManager {
     if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
       return authHeader.slice(7).trim();
     }
+    const cookieHeader = req.headers.cookie;
+    if (cookieHeader) {
+      for (const part of String(cookieHeader).split(';')) {
+        const idx = part.indexOf('=');
+        if (idx === -1) continue;
+        const name = part.slice(0, idx).trim();
+        if (name === 'aix_session') {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        }
+      }
+    }
     return null;
   }
 
@@ -180,17 +192,23 @@ export class AuthManager {
           legacy: false,
           isAdmin: false,
           isStudent: false,
+          isGovernor: false,
+          canAccessCentralBank: false,
           accountId: null,
           role: null
         };
       }
+      const isGovernor = Boolean(sess.isGovernor);
+      const isAdmin = sess.role === 'ADMIN';
       return {
         authenticated: true,
         invalidToken: false,
         legacy: false,
         token: sess.token,
-        isAdmin: sess.role === 'ADMIN',
+        isAdmin,
         isStudent: sess.role === 'STUDENT',
+        isGovernor,
+        canAccessCentralBank: isAdmin || isGovernor,
         accountId: sess.accountId,
         displayName: sess.displayName,
         accountNumber: sess.accountNumber,
@@ -205,6 +223,8 @@ export class AuthManager {
       legacy: true,
       isAdmin: true,
       isStudent: false,
+      isGovernor: false,
+      canAccessCentralBank: true,
       accountId: req.headers['x-account-id'] ? String(req.headers['x-account-id']) : null,
       role: 'LEGACY'
     };
@@ -217,6 +237,17 @@ export class AuthManager {
     }
     if (auth.isStudent) {
       return { status: 403, error: 'Administrator privileges required.' };
+    }
+    return null;
+  }
+
+  requireCentralBankAccess(req) {
+    const auth = this.resolveRequestAuth(req);
+    if (auth.invalidToken) {
+      return { status: 401, error: 'Session expired or invalid. Please sign in again.' };
+    }
+    if (!auth.canAccessCentralBank) {
+      return { status: 403, error: 'Central Bank Governor or Administrator privileges required.' };
     }
     return null;
   }
@@ -259,5 +290,15 @@ export class AuthManager {
     }
     this.store.setAccountCredentials(acct.id, { passwordHash: this.hashPassword(newPassword) });
     return { ok: true, accountId: acct.id, accountNumber: acct.accountNumber };
+  }
+
+  setGovernor(accountId, isGovernor) {
+    const acct = this.store.getAccount(accountId);
+    if (!acct) throw new Error(`Unknown account: ${accountId}`);
+    if (acct.role === 'ADMIN') {
+      throw new Error('Administrator already has full Central Bank access');
+    }
+    const updated = this.store.setAccountGovernor(acct.id, Boolean(isGovernor));
+    return { ok: true, account: { ...updated, isGovernor: Boolean(updated.isGovernor) } };
   }
 }

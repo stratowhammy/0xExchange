@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DeltaCbStore, DeltaCentralBankService, createDeltaCbRequestHandler } from '../../../Downloads/DeltaCB/server/index.mjs';
+import { NewsService, createNewsRequestHandler } from '../news-engine/server.mjs';
 import { handleCentralBankRoute } from './api/central-bank-routes.mjs';
 import { handleOpexRoute, sendJson } from './api/opex-routes.mjs';
 import { handleSimRoute } from './api/sim-routes.mjs';
@@ -67,11 +70,60 @@ export async function createServer({
   port = Number(process.env.PORT || 8080),
   startScheduler = true,
   speedMultiplier = Number(process.env.SIM_SPEED || 1),
-  deltaCbUrl = process.env.DELTA_CB_URL || 'http://127.0.0.1:8090',
+  deltaCbUrl = process.env.DELTA_CB_URL || null,
+  newsUrl = process.env.NEWS_URL || null,
   enableCentralBankSync = true,
-  backupDir = null
+  backupDir = null,
+  mountCompanionApps = true
 } = {}) {
-  const exchange = new ExchangeEngine({ dbPath, deltaCbUrl, backupDir });
+  const exchange = new ExchangeEngine({
+    dbPath,
+    deltaCbUrl: deltaCbUrl || 'http://127.0.0.1:8090',
+    backupDir
+  });
+  exchange.newsUrl = newsUrl ? newsUrl.replace(/\/+$/, '') : null;
+
+  const mountNews = mountCompanionApps && !newsUrl;
+  const mountCentralBank = mountCompanionApps && !deltaCbUrl;
+
+  let newsService = null;
+  let newsHandler = null;
+  if (mountNews) {
+    const newsDbPath = dbPath === ':memory:' ? ':memory:' : path.join(path.dirname(dbPath), 'news-engine.db');
+    newsService = new NewsService({
+      dbPath: newsDbPath,
+      exchangeUrl: 'http://127.0.0.1:8080',
+      newsBaseUrl: 'http://127.0.0.1:8080/news',
+      seedInitial: true,
+      autoIntervalMs: Number(process.env.NEWS_AUTO_INTERVAL_MS || 20 * 60 * 1000),
+      deepseekModel: process.env.DEEPSEEK_MODEL || null,
+      deepseekApiKey: process.env.DEEPSEEK_API_KEY || null,
+      deepseekApiUrl: process.env.DEEPSEEK_API_URL || 'https://api.deepseek.com/v1/chat/completions'
+    });
+    if (startScheduler) {
+      newsService.startScheduler();
+    }
+    newsHandler = createNewsRequestHandler(newsService);
+  }
+
+  let cbStore = null;
+  let cbService = null;
+  let cbHandler = null;
+  const internalCbSecret = mountCentralBank ? crypto.randomBytes(24).toString('hex') : null;
+  if (mountCentralBank) {
+    const cbDbPath =
+      dbPath === ':memory:'
+        ? ':memory:'
+        : process.env.DELTA_CB_DB_PATH || path.resolve(rootDir, '../../Downloads/DeltaCB/data/deltacb.db');
+    cbStore = new DeltaCbStore(cbDbPath);
+    cbService = new DeltaCentralBankService({
+      store: cbStore,
+      oxnetUrl: 'http://127.0.0.1:8080',
+      enableSync: false
+    });
+    cbHandler = createDeltaCbRequestHandler({ store: cbStore, service: cbService });
+  }
+
   const scheduler = new StaggeredScheduler(exchange, { speedMultiplier });
   if (startScheduler) {
     scheduler.start();
@@ -98,16 +150,6 @@ export async function createServer({
   }
 
   let cbInterval = null;
-  if (enableCentralBankSync) {
-    exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false }).catch(() => {});
-    exchange.bonds.pushTelemetryToDeltaCb().catch(() => {});
-    cbInterval = setInterval(() => {
-      exchange.bonds.settleMaturedBonds();
-      exchange.bonds.pushTelemetryToDeltaCb().catch(() => {});
-      exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false }).catch(() => {});
-    }, 15000);
-    if (typeof cbInterval.unref === 'function') cbInterval.unref();
-  }
 
   // Speed-synced Central Bank Autopilot & Margin Liquidation check loop
   const autopilotInterval = setInterval(() => {
@@ -163,6 +205,37 @@ export async function createServer({
       });
     }
 
+    if (newsHandler && (pathname === '/news' || pathname.startsWith('/news/'))) {
+      if (pathname === '/news') {
+        res.writeHead(302, { Location: '/news/' });
+        res.end();
+        return;
+      }
+      const stripped = pathname.slice('/news'.length) || '/';
+      req.url = stripped + urlObj.search;
+      return newsHandler(req, res);
+    }
+
+    if (cbHandler && (pathname === '/central-bank' || pathname.startsWith('/central-bank/'))) {
+      const hasInternalSecret = internalCbSecret && req.headers['x-internal-cb-secret'] === internalCbSecret;
+      if (!hasInternalSecret) {
+        const auth = exchange.auth.resolveRequestAuth(req);
+        if (!auth.authenticated || !auth.canAccessCentralBank) {
+          return sendJson(res, 403, {
+            error: 'Forbidden: Central Bank Governor or Administrator access required.'
+          });
+        }
+      }
+      if (pathname === '/central-bank') {
+        res.writeHead(302, { Location: '/central-bank/' });
+        res.end();
+        return;
+      }
+      const stripped = pathname.slice('/central-bank'.length) || '/';
+      req.url = stripped + urlObj.search;
+      return cbHandler(req, res);
+    }
+
     if (pathname.startsWith('/api/v3/') || pathname.startsWith('/api/v1/')) {
       const handled = await handleOpexRoute(req, res, urlObj, exchange);
       if (handled !== false) return;
@@ -206,20 +279,51 @@ export async function createServer({
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const boundHost = typeof addr === 'object' && addr ? addr.address : host;
+  const baseUrl = `http://127.0.0.1:${actualPort}`;
+
+  if (newsService) {
+    newsService.bridge.exchangeUrl = baseUrl;
+    newsService.bridge.newsBaseUrl = `${baseUrl}/news`;
+    exchange.newsUrl = `${baseUrl}/news`;
+  }
+
+  if (cbService) {
+    cbService.bridge.oxnetUrl = baseUrl;
+    exchange.bonds.deltaCbUrl = `${baseUrl}/central-bank`;
+    exchange.bonds.internalSecret = internalCbSecret;
+  }
+
+  if (enableCentralBankSync) {
+    if (cbService) {
+      cbService.bridge.pullTelemetryFromOxNet().catch(() => {});
+    }
+    exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false }).catch(() => {});
+    exchange.bonds.pushTelemetryToDeltaCb().catch(() => {});
+    cbInterval = setInterval(() => {
+      exchange.bonds.settleMaturedBonds();
+      exchange.bonds.pushTelemetryToDeltaCb().catch(() => {});
+      exchange.bonds.syncFromDeltaCb({ propagateToMarkets: false }).catch(() => {});
+    }, 15000);
+    if (typeof cbInterval.unref === 'function') cbInterval.unref();
+  }
 
   return {
     server,
     exchange,
     scheduler,
+    newsService,
+    cbService,
     host: boundHost,
     port: actualPort,
-    url: `http://127.0.0.1:${actualPort}`,
+    url: baseUrl,
     listenUrl: `http://${boundHost}:${actualPort}`,
     async close() {
       if (cbInterval) clearInterval(cbInterval);
       clearInterval(monetaryInterval);
       clearInterval(autopilotInterval);
       clearInterval(backOrderInterval);
+      if (newsService) newsService.close();
+      if (cbStore) cbStore.close();
       if (exchange.backups) exchange.backups.stop();
       scheduler.stop();
       exchange.close();
