@@ -272,25 +272,27 @@ function getFilteredStories() {
   const type = $('filter-type')?.value || '';
   const outlet = $('filter-outlet')?.value || '';
 
-  return state.stories.filter((s) => {
-    if (sym && s.targetSymbol !== sym) return false;
-    if (sec && s.targetSector !== sec) return false;
-    if (dir && s.direction !== dir) return false;
-    if (outlet && s.outlet !== outlet) return false;
-    if (type === 'EARNINGS' && !s.isEarningsReport) return false;
-    if (type === 'WIRE' && s.isEarningsReport) return false;
-    if (state.activeTag && !s.tags.some((t) => t.toLowerCase() === state.activeTag.toLowerCase())) return false;
-    if (
-      q &&
-      !s.headline.toLowerCase().includes(q) &&
-      !s.context.toLowerCase().includes(q) &&
-      !(s.npcInvolved || '').toLowerCase().includes(q) &&
-      !s.targetSymbol.toLowerCase().includes(q)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  return state.stories
+    .filter((s) => {
+      if (sym && s.targetSymbol !== sym) return false;
+      if (sec && s.targetSector !== sec) return false;
+      if (dir && s.direction !== dir) return false;
+      if (outlet && s.outlet !== outlet) return false;
+      if (type === 'EARNINGS' && !s.isEarningsReport) return false;
+      if (type === 'WIRE' && s.isEarningsReport) return false;
+      if (state.activeTag && !s.tags.some((t) => t.toLowerCase() === state.activeTag.toLowerCase())) return false;
+      if (
+        q &&
+        !s.headline.toLowerCase().includes(q) &&
+        !s.context.toLowerCase().includes(q) &&
+        !(s.npcInvolved || '').toLowerCase().includes(q) &&
+        !s.targetSymbol.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0) || (b.id || 0) - (a.id || 0));
 }
 
 function renderStoryCard(s, isLead = false) {
@@ -380,13 +382,16 @@ function renderFrontPage() {
   clearBtn.classList.toggle('hidden', !state.activeTag);
   if (state.activeTag) $('active-tag-label').textContent = state.activeTag;
 
-  const lead = filtered.find((s) => s.arcType === 'HEADLINE') || filtered[0] || null;
+  const selectedSym = $('filter-symbol')?.value || '';
+  const lead = selectedSym
+    ? filtered[0] || null
+    : filtered.find((s) => s.arcType === 'HEADLINE') || filtered[0] || null;
   $('lead-story-slot').innerHTML = lead
     ? renderStoryCard(lead, true)
     : '<div class="lead-card"><h2>No stories match the current filters.</h2></div>';
 
-  // Directly below the main front-page headline, showcase the most important & recent Following Stories
-  const topFollowing = lead ? selectTopFollowingStories(filtered, lead.id, 4) : [];
+  // Directly below the main front-page headline, showcase the most important & recent Following Stories (unless viewing a single company's chronological feed)
+  const topFollowing = lead && !selectedSym ? selectTopFollowingStories(filtered, lead.id, 4) : [];
   const followingIds = new Set(topFollowing.map((s) => s.id));
   const leadFollowingSlot = $('lead-following-slot');
   if (leadFollowingSlot) {
@@ -802,6 +807,11 @@ async function init() {
   await loadAll();
   connectSSE();
   const params = new URLSearchParams(window.location.search);
+  const symParam = params.get('symbol');
+  if (symParam && $('filter-symbol')) {
+    $('filter-symbol').value = symParam.trim().toUpperCase();
+    renderFrontPage();
+  }
   const storyId = params.get('story');
   if (storyId) openArticleModal(Number(storyId));
 }

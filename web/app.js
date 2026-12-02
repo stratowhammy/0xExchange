@@ -587,6 +587,10 @@ function renderActiveAsset() {
   if (!state.dossier) return;
   const { asset, market } = state.dossier;
   $('active-symbol').textContent = asset.symbol;
+  const newsBtn = $('btn-open-news');
+  if (newsBtn) {
+    newsBtn.href = `/news/?symbol=${encodeURIComponent(asset.symbol)}`;
+  }
   $('active-category').textContent = asset.category;
   $('active-sector').textContent = asset.sector;
   $('active-name').textContent = asset.name;
