@@ -2799,7 +2799,7 @@ function renderTeacherView() {
   if (acctTbl) {
     acctTbl.innerHTML = `
       <table>
-        <thead><tr><th>Username</th><th>Display Name</th><th>6-Digit Account #</th><th>Role</th><th>Central Bank</th></tr></thead>
+        <thead><tr><th>Username</th><th>Display Name</th><th>6-Digit Account #</th><th>Role</th><th>Central Bank</th><th>Actions</th></tr></thead>
         <tbody>
           ${accounts
             .map(
@@ -2812,6 +2812,11 @@ function renderTeacherView() {
                   a.role === 'ADMIN'
                     ? '<span class="muted small">Full Access</span>'
                     : `<button class="btn btn-xs ${a.isGovernor ? 'btn-danger' : 'btn-ghost'} btn-toggle-governor" data-account-id="${a.id}" data-next="${a.isGovernor ? '0' : '1'}">${a.isGovernor ? 'Revoke Governor' : 'Make Governor'}</button>`
+                }</td>
+                <td>${
+                  a.id === 'admin' || a.id === state.currentUser?.id
+                    ? '<span class="muted small">Protected</span>'
+                    : `<button class="btn btn-xs btn-danger btn-delete-account" data-account-id="${a.id}" data-account-name="${a.displayName || a.id}">Delete</button>`
                 }</td>
               </tr>`
             )
@@ -2827,12 +2832,37 @@ function renderTeacherView() {
         try {
           await api('/api/sim/admin/accounts/governor', {
             method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ accountId, isGovernor })
           });
           await loadAccounts();
           renderTeacherView();
         } catch (err) {
           alert(err.message || 'Failed to update Governor status');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+    acctTbl.querySelectorAll('.btn-delete-account').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const accountId = btn.dataset.accountId;
+        const accountName = btn.dataset.accountName || accountId;
+        if (!window.confirm(`Delete user "${accountName}" (${accountId})? This will cancel their open orders and permanently remove their account, balances, positions, and sessions.`)) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await api(`/api/sim/admin/accounts/${encodeURIComponent(accountId)}`, {
+            method: 'DELETE'
+          });
+          if (state.activeAccountId === accountId) {
+            state.activeAccountId = state.currentUser?.id || 'admin';
+          }
+          await Promise.all([loadAccounts(), loadLeaderboard(), loadTeacherData()]);
+          showToast(`Deleted user ${accountName} (${accountId}).`, 'info');
+        } catch (err) {
+          showToast(err.message || 'Failed to delete user', 'error');
         } finally {
           btn.disabled = false;
         }

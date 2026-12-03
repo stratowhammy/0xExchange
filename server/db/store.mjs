@@ -488,6 +488,28 @@ export class ExchangeStore {
     return this.getAccount(id);
   }
 
+  deleteAccountData(accountId) {
+    const cleanId = String(accountId || '').trim();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.prepare('DELETE FROM sessions WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM after_hours_order_queue WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM spot_brackets WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM margin_positions WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM orders WHERE owner_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM treasury_bonds WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM bond_transactions WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM p2p_transfers WHERE from_account_id = ? OR to_account_id = ?').run(cleanId, cleanId);
+      this.db.prepare('DELETE FROM balances WHERE account_id = ?').run(cleanId);
+      this.db.prepare('DELETE FROM accounts WHERE id = ?').run(cleanId);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+    return { deletedAccountId: cleanId };
+  }
+
   setBalance(accountId, currency, available, locked = 0) {
     this.db.prepare(`
       INSERT INTO balances (account_id, currency, available, locked)

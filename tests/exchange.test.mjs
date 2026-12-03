@@ -1011,6 +1011,59 @@ describe('0xNet AI Securities Exchange Simulator', () => {
         body: JSON.stringify({ username: 'lucas', password: 'lucas-password', inviteCode: 'CLASS2026' })
       });
       assert.equal(revokedRegRes.status, 403);
+
+      // Admin user deletion: non-admin forbidden (403), protected admin/system forbidden (403), student deleted cleanly
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/admin/accounts/maya`, {
+            method: 'DELETE',
+            headers: { 'X-Session-Token': aliceLogin.token }
+          })
+        ).status,
+        403
+      );
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/admin/accounts/admin`, {
+            method: 'DELETE',
+            headers: { 'X-Session-Token': adminLogin.token }
+          })
+        ).status,
+        403
+      );
+
+      // Place an open resting order as maya before deleting maya
+      const mayaBid = roundToStep(app.exchange.marketStates.get('OHM').currentPrice * 0.98, 0.01);
+      app.exchange.submitOrder({ accountId: 'maya', symbol: 'OHM', side: 'BUY', type: 'LIMIT', price: mayaBid, quantity: 1 });
+      assert.equal(app.exchange.store.getOrdersByOwner('maya', 'OHM', 10).filter((o) => o.status === 'OPEN').length, 1);
+
+      const delRes = await fetch(`${app.url}/api/sim/admin/accounts/maya`, {
+        method: 'DELETE',
+        headers: { 'X-Session-Token': adminLogin.token }
+      });
+      assert.equal(delRes.status, 200);
+      const delJson = await delRes.json();
+      assert.equal(delJson.ok, true);
+      assert.equal(delJson.deletedAccount.id, 'maya');
+      assert.equal(delJson.cancelledOrdersCount, 1);
+      assert.equal(app.exchange.store.getAccount('maya'), undefined);
+      assert.ok(!delJson.accounts.some((a) => a.id === 'maya'));
+
+      // Deleted user's session token is invalidated and cannot access endpoints or log back in
+      const mayaMeRes = await fetch(`${app.url}/api/sim/auth/me`, {
+        headers: { 'X-Session-Token': selfRegJson.token }
+      });
+      assert.equal((await mayaMeRes.json()).authenticated, false);
+      assert.equal(
+        (
+          await fetch(`${app.url}/api/sim/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: 'maya', password: 'maya-password' })
+          })
+        ).status,
+        401
+      );
     } finally {
       await app.close();
     }

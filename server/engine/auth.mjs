@@ -302,6 +302,48 @@ export class AuthManager {
     return { ok: true, account: { ...updated, isGovernor: Boolean(updated.isGovernor) } };
   }
 
+  deleteAccount(accountId, { actorId = null } = {}) {
+    const acct = this.store.getAccount(String(accountId || '').trim());
+    if (!acct) {
+      const err = new Error(`Unknown account: ${accountId}`);
+      err.statusCode = 404;
+      throw err;
+    }
+    if (acct.role === 'MARKET_MAKER' || acct.role === 'SYSTEM' || acct.id === 'MARKET_MAKER' || acct.id === 'ETF_VAULT') {
+      const err = new Error('Cannot delete system custodial accounts.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (acct.id === 'admin') {
+      const err = new Error('Cannot delete the primary administrator account.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (actorId && acct.id === actorId) {
+      const err = new Error('You cannot delete your own active account.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    let cancelSummary = { cancelledOrdersCount: 0, cancelledBracketsCount: 0, cancelledQueuedCount: 0 };
+    if (typeof this.exchange.cancelAllOrders === 'function') {
+      cancelSummary = this.exchange.cancelAllOrders({ accountId: acct.id });
+    }
+
+    this.store.deleteAccountData(acct.id);
+    this.exchange._emit('account_deleted', { accountId: acct.id, timestamp: Date.now() });
+    return {
+      ok: true,
+      deletedAccount: {
+        id: acct.id,
+        displayName: acct.displayName,
+        role: acct.role,
+        accountNumber: acct.accountNumber
+      },
+      ...cancelSummary
+    };
+  }
+
   _formatInvite(row) {
     if (!row) return null;
     const now = Date.now();

@@ -259,6 +259,24 @@ export async function handleSimRoute(req, res, urlObj, exchange, scheduler) {
       return sendJson(res, 200, exchange.auth.setGovernor(params.accountId, isGovernor));
     }
 
+    if (method === 'POST' && pathname === '/api/sim/admin/accounts/delete') {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const auth = exchange.auth.resolveRequestAuth(req);
+      const params = await parseRequestParams(req, urlObj);
+      const resDel = exchange.auth.deleteAccount(params.accountId || params.id, { actorId: auth.accountId });
+      return sendJson(res, 200, { ...resDel, accounts: exchange.getAccounts() });
+    }
+
+    if (method === 'DELETE' && pathname.startsWith('/api/sim/admin/accounts/')) {
+      const denial = exchange.auth.requireAdmin(req);
+      if (denial) return sendJson(res, denial.status, { error: denial.error });
+      const auth = exchange.auth.resolveRequestAuth(req);
+      const accountId = decodeURIComponent(pathname.slice('/api/sim/admin/accounts/'.length));
+      const resDel = exchange.auth.deleteAccount(accountId, { actorId: auth.accountId });
+      return sendJson(res, 200, { ...resDel, accounts: exchange.getAccounts() });
+    }
+
     if (method === 'GET' && pathname === '/api/sim/admin/invites') {
       const denial = exchange.auth.requireAdmin(req);
       if (denial) return sendJson(res, denial.status, { error: denial.error });
